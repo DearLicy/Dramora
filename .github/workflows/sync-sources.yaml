@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install image decoder
-        run: python3 -m pip install --only-binary=:all: Pillow==12.2.0
+        run: 'python3 -m pip install --only-binary=:all: Pillow==12.2.0'
       - name: Verify discovery parser
         run: python -m unittest discover -s tool/tests -p 'test_sync_sources.py'
       - name: Verify official sources and decode sample covers
