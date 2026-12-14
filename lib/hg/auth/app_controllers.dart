@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/hg_api.dart';
+import '../api/hg_image_origins.dart';
 import '../api/hg_source_pool.dart';
 import '../models/hg_models.dart';
 
@@ -373,6 +374,7 @@ class SourceController extends ChangeNotifier
     this._prefs, {
     Future<HgSourceProbeResult> Function(String source)? probeSource,
   }) : _probeSource = probeSource ?? HgApi.probeSource {
+    HgImageOrigins.instance.restore(_prefs);
     _pool = _restorePool();
     if (_pool.automaticSelection) _pool.selectBestAvailable();
     _lastDiscoveryAt = _dateFromMilliseconds(_prefs.getInt(_lastDiscoveryKey));
@@ -431,6 +433,8 @@ class SourceController extends ChangeNotifier
       });
     }
     if (_discovering) return;
+    final bundled = await _bundledSources();
+    if (_discovering) return;
     if (!force &&
         _lastDiscoveryAt != null &&
         DateTime.now().difference(_lastDiscoveryAt!) <
@@ -441,7 +445,9 @@ class SourceController extends ChangeNotifier
     notifyListeners();
     try {
       final discovered = await HgApi.discoverSources(
-        seeds: [...sources, ...await _bundledSources()],
+        seeds: [...sources, ...bundled],
+        onManifest: (manifest) =>
+            HgImageOrigins.instance.apply(manifest, prefs: _prefs),
       );
       await mergeDiscoveredSources(discovered);
       final candidates = <String>{
@@ -692,6 +698,7 @@ class SourceController extends ChangeNotifier
       );
       final value = jsonDecode(raw);
       if (value is! Map) return const [];
+      HgImageOrigins.instance.apply(value, prefs: _prefs);
       final sources = value['sources'];
       if (sources is! List) return const [];
       return sources.map((item) => item.toString()).toList(growable: false);

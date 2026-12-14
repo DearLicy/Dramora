@@ -1193,6 +1193,7 @@ class HgApi {
   ];
 
   static Future<List<String>> discoverSources({
+    void Function(Map manifest)? onManifest,
     Iterable<String> seeds = const [],
   }) async {
     final found = <String>{...seeds};
@@ -1240,7 +1241,7 @@ class HgApi {
       ]);
     }
 
-    await Future.wait(_sourceResolvers.map(probeResolver));
+    final publishers = Future.wait(_sourceResolvers.map(probeResolver));
     for (final manifestUrl in <String>[
       _githubSourceManifestUrl,
       ..._githubSourceManifestMirrors,
@@ -1287,6 +1288,7 @@ class HgApi {
               .toList(growable: false);
           if (sources.isNotEmpty) {
             trustedManifestSources.addAll(sources);
+            onManifest?.call(decoded);
             break;
           }
         } else if (!manifestUrl.contains('api.github.com')) {
@@ -1297,6 +1299,8 @@ class HgApi {
         // GitHub Raw 不可达时继续尝试 jsDelivr；两者都失败仍保留官方发布页与内置源。
       }
     }
+    await publishers;
+    dio.close();
     final result = <String>[];
     for (final value in trustedManifestSources) {
       final normalized = normalizeHgDiscoveredSource(

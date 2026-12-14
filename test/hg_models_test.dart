@@ -21,7 +21,7 @@ void main() {
     test('resolves relative covers through the current Huangguo image CDN', () {
       expect(
         resolveHgMediaUrl('/upload_01/upload/cover.jpeg'),
-        'https://pic.qnlycc.cn/upload_01/upload/cover.jpeg',
+        'https://pic.hfdqcn.cn/upload_01/upload/cover.jpeg',
       );
       expect(
         HgVideoCard.fromJson({
@@ -29,7 +29,7 @@ void main() {
           'title': '蜜桃臀',
           'cover': '/upload_01/upload/cover.jpeg',
         }).cover,
-        'https://pic.qnlycc.cn/upload_01/upload/cover.jpeg',
+        'https://pic.hfdqcn.cn/upload_01/upload/cover.jpeg',
       );
     });
 

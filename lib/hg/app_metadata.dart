@@ -1,16 +1,31 @@
 abstract final class HgAppMetadata {
-  static const String version = '1.4.39';
-  static const String buildNumber = '45';
-  static const String versionLabel = 'v1.4.39 (45)';
-  static const String releaseTitle = '缓存离线播放与播放页精修版';
+  static const String version = '1.4.40';
+  static const String buildNumber = '46';
+  static const String versionLabel = 'v1.4.40 (46)';
+  static const String releaseTitle = '封面自动更新与吃瓜横屏修复';
   static const List<String> releaseNotes = [
-    '重做已缓存视频播放链路，HLS 分片与直链 MP4 均可离线播放、拖动和续播。',
-    '播放页重新整理标题、进度条与底部选集栏，移除重复的集数信息。',
-    '点击短剧卡片统一先进入详情页，播放页标题也可直接打开详情。',
-    '下载页可进入离线详情并手动播放缓存内容，缓存缺失时自动回退网络播放。',
+    '修复首页、剧场和观看历史中部分封面不显示的问题，旧记录无需清理。',
+    '封面地址随数据源自动更新，当前线路不可用时会尝试备用线路。',
+    '吃瓜视频全屏后可转回竖屏、点击返回或退出全屏，回到文章后保留进度与倍速。',
   ];
 
   static const List<HgReleaseRecord> releaseHistory = [
+    HgReleaseRecord(
+      version: 'v1.4.40',
+      buildNumber: '46',
+      date: '2026-12-15',
+      title: releaseTitle,
+      features: ['封面地址随数据源清单自动更新，设备会记住上次可用的线路。', '吃瓜视频横屏后将手机转回竖直方向，即可回到文章。'],
+      improvements: [
+        '封面线路超时后自动尝试备用线路，已有缓存和观看历史无需清理。',
+        '全屏播放保留进度和倍速，支持左上角返回、右下角退出全屏和系统返回。',
+      ],
+      fixes: [
+        '修复图片地址变更后首页轮播、剧场、榜单和历史封面无法显示的问题。',
+        '修复吃瓜文章中多个视频互相影响，退出全屏后仍锁定横屏的问题。',
+        '修复文章中的视频重复显示或在缺少播放地址时一直加载的问题。',
+      ],
+    ),
     HgReleaseRecord(
       version: 'v1.4.39',
       buildNumber: '45',

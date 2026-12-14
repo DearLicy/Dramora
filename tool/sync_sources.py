@@ -5,11 +5,15 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from collections import Counter
+from io import BytesIO
+import hashlib
 import html
 import ipaddress
 import json
 from pathlib import Path
 import re
+import subprocess
 import urllib.parse
 import urllib.request
 
@@ -130,15 +134,144 @@ def probe(source: str) -> bool:
         return False
 
 
-def merge_manifest(previous: dict, verified: list[str], now: str) -> dict:
+def image_origin(value) -> str | None:
+    if not isinstance(value, str) or not value.startswith("https://"):
+        return None
+    origin = normalize(value)
+    if not origin or value.rstrip("/") != origin:
+        return None
+    if not re.fullmatch(r"https://(?:[a-z0-9-]+\.)+[a-z]{2,}", origin):
+        return None
+    return origin
+
+
+def image_config(page: str) -> tuple[str, ...]:
+    """Read only the official image configuration, never links or executable JS."""
+    match = re.search(r"window\.__cloudfrontCompat\s*=\s*", page)
+    if not match:
+        return ()
+    try:
+        config, _ = json.JSONDecoder().raw_decode(page[match.end():])
+        primary = image_origin(config.get("imageOrigin"))
+    except (ValueError, AttributeError):
+        return ()
+    if not primary:
+        return ()
+    origins = [primary]
+    match = re.search(r"""<script\b[^>]*\bid=["']crypto-image-config["'][^>]*>(.*?)</script>""",
+                      page, re.S | re.I)
+    if match:
+        try:
+            webp = json.loads(match[1]).get("cdn", {}).get("webp", {})
+            backup = image_origin(webp.get("base"))
+            if webp.get("enabled") is True and backup and backup != primary:
+                origins.append(backup)
+        except (ValueError, AttributeError):
+            pass
+    return tuple(origins)
+
+
+def cover_samples(home: dict) -> list[str]:
+    if not isinstance(home, dict) or home.get("status") != 1 or not isinstance(home.get("data"), dict):
+        return []
+    paths = []
+    for section, field in (("featured", "cover"), ("latest", "cover"), ("banners", "image")):
+        items = home["data"].get(section)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            path = item.get(field) if isinstance(item, dict) else None
+            if isinstance(path, str) and re.fullmatch(r"/upload[\w-]*/[\w/-]+\.(?:jpe?g|png|webp|gif)", path, re.I):
+                if path not in paths:
+                    paths.append(path)
+                    break
+    return paths
+
+
+def cover_digest(data: bytes) -> bytes:
+    # Match the app's plain image and AES-CBC cover formats. An HTTP 200
+    # can also contain an error page, a placeholder or a truncated file.
+    from PIL import Image
+    if not data.startswith((b"\xff\xd8", b"\x89PNG", b"GIF", b"RIFF")):
+        if not data or len(data) % 16:
+            raise ValueError("invalid cover length")
+        data = subprocess.run(
+            ["openssl", "enc", "-d", "-aes-128-cbc", "-K", b"f5d965df75336270".hex(),
+             "-iv", b"97b60394abc2fbe1".hex()], input=data, capture_output=True,
+            check=True, timeout=5,
+        ).stdout
+    with Image.open(BytesIO(data), formats=["JPEG", "PNG", "GIF", "WEBP"]) as image:
+        if min(image.size) < 64 or image.width * image.height > 16_000_000:
+            raise ValueError("invalid cover dimensions")
+        image.load()
+    return hashlib.sha256(data).digest()
+
+
+def verify_images(origin: str, paths: list[str], source: str) -> bool:
+    distinct = set()
+    for path in paths[:3]:
+        try:
+            request = urllib.request.Request(origin + path, headers={"User-Agent": UA, "Referer": source + "/"})
+            with urllib.request.build_opener(PublicRedirects()).open(request, timeout=7) as response:
+                data = response.read(MAX_BODY + 1)
+                if len(data) <= MAX_BODY:
+                    distinct.add(cover_digest(data))
+            if len(distinct) >= 2:
+                return True
+        except (OSError, ValueError, SyntaxError, subprocess.SubprocessError):
+            continue
+    return False
+
+
+def discover_images(sources: list[str]) -> list[str]:
+    def read_config(source):
+        try:
+            return image_config(fetch(source + "/"))
+        except (ValueError, OSError):
+            return ()
+
+    # Two different content sites must agree before a new domain is published.
+    candidates = list(dict.fromkeys(s for s in sources if image_origin(s)))[:6]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        configs = list(pool.map(read_config, candidates))
+    counts = Counter(origins[0] for origins in configs if origins)
+    if not counts or counts.most_common(1)[0][1] < 2:
+        return []
+    primary = counts.most_common(1)[0][0]
+    matches = [(s, origins) for s, origins in zip(candidates, configs) if origins and origins[0] == primary]
+    backups = Counter(o for _, origins in matches for o in origins[1:])
+    origins = [primary] + [o for o, count in backups.most_common(1) if count >= 2]
+    for source, _ in matches[:3]:
+        try:
+            paths = cover_samples(json.loads(fetch(source + "/api/home")))
+        except (ValueError, OSError):
+            continue
+        if len(paths) < 2:
+            continue
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda origin: verify_images(origin, paths, source), origins))
+        if results[0]:
+            return [origin for origin, passed in zip(origins, results) if passed]
+    return []
+
+
+def merge_manifest(previous: dict, verified: list[str], now: str, images: list[str] | None = None) -> dict:
     existing = list(dict.fromkeys(source for item in previous.get("sources", []) if isinstance(item, str) and (source := normalize(item))))
     additions = sorted(set(verified) - set(existing))
-    if not additions:
+    updates = {}
+    if additions:
+        updates["sources"] = (additions + existing)[:24]
+    if images:
+        old = previous.get("image_origins", [])
+        combined = list(dict.fromkeys(images + [s for s in old if image_origin(s)]))[:4]
+        if combined != old:
+            updates["image_origins"] = combined
+    if not updates:
         return previous
     # A CI runner's failed check cannot prove an address fails in the user's
     # network. Keep prior sources as fallbacks rather than deleting them.
     return {**previous, "version": int(previous.get("version", 1)) + 1,
-            "updated_at": now, "sources": (additions + existing)[:24]}
+            "updated_at": now, **updates}
 
 
 def sync(manifest: Path, report: Path, *, dry_run: bool = False) -> int:
@@ -161,11 +294,16 @@ def sync(manifest: Path, report: Path, *, dry_run: bool = False) -> int:
         ordered = sorted(candidates)[:60]
         healthy = [source for source, valid in zip(ordered, pool.map(probe, ordered)) if valid]
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    updated = merge_manifest(previous, healthy, now)
+    seeds = previous.get("sources", [])
+    images = discover_images(healthy[:3] + seeds[:3] + healthy[3:] + seeds[3:])
+    updated = merge_manifest(previous, healthy, now, images)
+    print(f"Verified image origins: {images}" if images else
+          "::warning::No verified image CDN update, retaining previous configuration.")
     changed = updated != previous
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps({"checked_at": now, "probe_path": "/api/home",
         "publishers": publishers, "candidate_count": len(candidates), "verified": healthy,
+        "image_origins": images, "retained_previous_images": not images,
         "changed": changed, "retained_previous": not healthy}, ensure_ascii=False, indent=2) + "\n")
     if changed and not dry_run:
         temporary = manifest.with_suffix(".json.next")
@@ -173,7 +311,7 @@ def sync(manifest: Path, report: Path, *, dry_run: bool = False) -> int:
         temporary.replace(manifest)
     print(f"publishers={len(publishers)} candidates={len(candidates)} verified={len(healthy)} changed={changed}")
     if not healthy:
-        print("No source passed the content API check; preserving the existing manifest.")
+        print("No new source passed the content API check. Keeping the existing sources.")
     return 0
 
 

@@ -23,9 +23,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install image decoder
+        run: python3 -m pip install --only-binary=:all: Pillow==12.2.0
       - name: Verify discovery parser
         run: python -m unittest discover -s tool/tests -p 'test_sync_sources.py'
-      - name: Discover and validate official addresses
+      - name: Verify official sources and decode sample covers
         run: python tool/sync_sources.py
       - name: Commit changed source list
         run: |
@@ -36,7 +38,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add assets/data/source_manifest.json
-          git commit -m 'chore: refresh verified official sources [skip ci]'
+          git commit -m 'chore: sync verified sources and cover CDNs [skip ci]'
           git pull --rebase origin main
           git push origin HEAD:main
       - uses: actions/upload-artifact@v4

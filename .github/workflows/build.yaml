@@ -32,6 +32,11 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install image decoder
+        run: python3 -m pip install --only-binary=:all: Pillow==12.2.0
       - run: python3 -m unittest discover -s tool/tests -p 'test_sync_sources.py'
       - run: python3 -m unittest discover -s tool/tests -p 'test_publish_announcement.py'
       - run: python3 tool/publish_announcement.py validate assets/data/announcements.json

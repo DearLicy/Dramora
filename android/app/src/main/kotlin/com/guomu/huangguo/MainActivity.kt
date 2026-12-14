@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.OrientationEventListener
+import io.flutter.plugin.common.EventChannel
 import androidx.core.content.FileProvider
 import java.io.File
 import io.flutter.embedding.android.FlutterActivity
@@ -14,9 +16,42 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var deepLinkChannel: MethodChannel? = null
     private var pendingUpdatePath: String? = null
+    private var articleRotation: OrientationEventListener? = null
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        articleRotation?.disable()
+        articleRotation = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.guomu.huangguo/article_orientation")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    articleRotation?.disable()
+                    articleRotation = object : OrientationEventListener(this@MainActivity) {
+                        private var previous: String? = null
+
+                        override fun onOrientationChanged(degrees: Int) {
+                            val direction = when (degrees) {
+                                in 0..25, in 335..359 -> "portrait"
+                                in 65..115, in 245..295 -> "landscape"
+                                else -> return
+                            }
+                            if (direction != previous) {
+                                previous = direction
+                                events.success(direction)
+                            }
+                        }
+                    }.also { if (it.canDetectOrientation()) it.enable() }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    articleRotation?.disable()
+                    articleRotation = null
+                }
+            })
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.guomu.huangguo/update")
             .setMethodCallHandler { call, result ->
                 if (call.method == "openUninstaller") {

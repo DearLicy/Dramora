@@ -13,6 +13,7 @@ import 'package:guomu/hg/theme/hg_theme.dart';
 import 'package:guomu/hg/utils/hg_download_manager.dart';
 import 'package:guomu/hg/utils/hg_local_history.dart';
 import 'package:guomu/hg/utils/hg_player_display_native.dart';
+import 'package:guomu/hg/widgets/hg_article_video.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
@@ -146,6 +147,104 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null);
   });
+
+  for (final exit in ['返回文章', '退出全屏', '系统返回', '旋转回竖屏', '转屏前退出']) {
+    testWidgets(
+      'article fullscreen restores portrait and keeps playback via $exit',
+      (tester) async {
+        HgPlayerDisplay.resetQueueForTesting();
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        late MockStreamHandlerEventSink rotations;
+        var cancelled = false;
+        tester.binding.defaultBinaryMessenger.setMockStreamHandler(
+          const EventChannel('com.guomu.huangguo/article_orientation'),
+          MockStreamHandler.inline(
+            onListen: (_, sink) {
+              rotations = sink;
+            },
+            onCancel: (_) {
+              cancelled = true;
+            },
+          ),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ListView(
+                children: const [
+                  Text('文章正文'),
+                  HgArticleVideo(url: 'https://example.test/a.mp4'),
+                  HgArticleVideo(url: 'https://example.test/b.mp4'),
+                  HgArticleVideo(url: ''),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('视频暂不可用'), findsOneWidget);
+        expect(find.byTooltip('全屏播放'), findsNWidgets(2));
+        Iterable<MethodCall> orientations() => systemCalls.where(
+          (call) => call.method == 'SystemChrome.setPreferredOrientations',
+        );
+        expect(orientations(), isEmpty);
+        await tester.tap(find.byTooltip('播放').first);
+        await tester.pump();
+        await tester.tap(find.byTooltip('全屏播放').first);
+        await tester.pumpAndSettle();
+        rotations.success('portrait');
+        await tester.pump();
+        expect(find.byTooltip('退出全屏'), findsOneWidget);
+        expect(
+          orientations().single.arguments,
+          contains('DeviceOrientation.landscapeLeft'),
+        );
+        if (exit != '转屏前退出') {
+          tester.view.physicalSize = const Size(844, 390);
+          await tester.pumpAndSettle();
+          rotations.success('landscape');
+          await tester.pump();
+        }
+        expect(find.byTooltip('暂停'), findsOneWidget);
+        await tester.tap(find.text('1.0x'));
+        await tester.pump();
+        expect(find.text('1.25x'), findsOneWidget);
+        await tester.tap(find.byType(Slider));
+        await tester.pumpAndSettle();
+        expect(platform.seeks.last.inSeconds, closeTo(60, 1));
+        if (exit == '系统返回') {
+          await tester.binding.handlePopRoute();
+        } else if (exit == '旋转回竖屏') {
+          rotations.success('portrait');
+        } else {
+          await tester.tap(find.byTooltip(exit == '转屏前退出' ? '退出全屏' : exit));
+        }
+        await tester.pumpAndSettle();
+        expect(orientations().last.arguments, ['DeviceOrientation.portraitUp']);
+        expect(
+          systemCalls
+              .where((c) => c.method == 'SystemChrome.setEnabledSystemUIMode')
+              .last
+              .arguments,
+          'SystemUiMode.edgeToEdge',
+        );
+        expect(cancelled, isTrue);
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpAndSettle();
+        expect(find.text('文章正文'), findsOneWidget);
+        expect(find.text('1.25x'), findsOneWidget);
+        expect(platform.events.length, 2);
+        expect(platform.playing[1], isTrue);
+        expect(platform.positions[1]?.inSeconds, closeTo(60, 1));
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 1));
+      },
+    );
+  }
 
   Future<void> mount(
     WidgetTester tester, {

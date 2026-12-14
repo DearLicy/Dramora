@@ -1,6 +1,18 @@
 {
-  "version": 39,
+  "version": 40,
   "sources": [
+    "https://fdu.ebjztzjm.cc",
+    "https://fdu.spvozikpe.cc",
+    "https://nju.ebjztzjm.cc",
+    "https://nju.spvozikpe.cc",
+    "https://pku.ebjztzjm.cc",
+    "https://pku.spvozikpe.cc",
+    "https://sjtu.ebjztzjm.cc",
+    "https://sjtu.spvozikpe.cc",
+    "https://thu.ebjztzjm.cc",
+    "https://thu.spvozikpe.cc",
+    "https://zju.ebjztzjm.cc",
+    "https://zju.spvozikpe.cc",
     "https://dos3k.yvpasnlo.cc",
     "https://1f133.yvpasnlo.cc",
     "https://d2prlw64zv3q3a.cloudfront.net",
@@ -12,19 +24,11 @@
     "https://d837.pkkeywzc.cc",
     "https://fdu.pkkeywzc.cc",
     "https://0350.yixwiihcd.cc",
-    "https://fdu.yixwiihcd.cc",
-    "https://nju.yixwiihcd.cc",
-    "https://oz4sl.iddprxiou.cc",
-    "https://fe01r.iddprxiou.cc",
-    "https://pku.yixwiihcd.cc",
-    "https://sjtu.yixwiihcd.cc",
-    "https://thu.yixwiihcd.cc",
-    "https://zju.yixwiihcd.cc",
-    "https://c2c09b.iddprxiou.cc",
-    "https://d2f1636icqru0f.cloudfront.net",
-    "https://fdu.iddprxiou.cc",
-    "https://huangguoai.com",
-    "https://kn5rmu.iddprxiou.cc"
+    "https://fdu.yixwiihcd.cc"
   ],
-  "updated_at": "2026-12-14T03:50:40+00:00"
+  "updated_at": "2026-12-14T18:25:16+00:00",
+  "image_origins": [
+    "https://pic.hfdqcn.cn",
+    "https://new2.hfdqcn.cn"
+  ]
 }

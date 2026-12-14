@@ -23,6 +23,42 @@ struct GuomuActivityAttributes: ActivityAttributes {
   var activityKey: String
 }
 
+private final class ArticleOrientationStream: NSObject, FlutterStreamHandler {
+  private var observer: NSObjectProtocol?
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    stop()
+    UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+    let publish = {
+      let orientation = UIDevice.current.orientation
+      if orientation.isLandscape {
+        events("landscape")
+      } else if orientation == .portrait {
+        events("portrait")
+      }
+    }
+    observer = NotificationCenter.default.addObserver(
+      forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
+    ) { _ in publish() }
+    publish()
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    stop()
+    return nil
+  }
+
+  private func stop() {
+    guard let observer = observer else { return }
+    NotificationCenter.default.removeObserver(observer)
+    self.observer = nil
+    UIDevice.current.endGeneratingDeviceOrientationNotifications()
+  }
+
+  deinit { stop() }
+}
+
 @main
 @objc class AppDelegate: FlutterAppDelegate {
   private var deepLinkChannel: FlutterMethodChannel?
@@ -52,6 +88,10 @@ struct GuomuActivityAttributes: ActivityAttributes {
     configureAudioSession()
 
     if let controller = window?.rootViewController as? FlutterViewController {
+      FlutterEventChannel(
+        name: "com.guomu.huangguo/article_orientation",
+        binaryMessenger: controller.binaryMessenger
+      ).setStreamHandler(ArticleOrientationStream())
       configureShareChannel(controller)
       configureDeepLinkChannel(controller)
       configureNowPlayingChannel(controller)

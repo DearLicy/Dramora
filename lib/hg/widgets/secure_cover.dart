@@ -6,7 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 import '../api/hg_api.dart';
-import '../models/hg_models.dart';
+import '../api/hg_image_origins.dart';
 import '../theme/hg_theme.dart';
 import 'hg_local_cover_stub.dart' if (dart.library.io) 'hg_local_cover_io.dart';
 import 'hg_cover_crypto.dart' as cover_crypto;
@@ -24,20 +24,11 @@ class HgCoverRepository {
   static final HgCoverRepository instance = HgCoverRepository._();
   static const int _cacheLimit = 160;
   static const int _maxConcurrent = 6;
-  static const List<String> _fallbackOrigins = [
-    kHgImageOrigin,
-    'https://new2.qnlycc.cn',
-    'https://new.qnlycc.cn',
-    'https://image.qnlycc.cn',
-  ];
-  static const Set<String> _legacyHosts = {'pic.drleao.cn', 'drleao.cn'};
-
   final Dio _dio = Dio(
     BaseOptions(
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 25),
+      connectTimeout: const Duration(seconds: 4),
+      receiveTimeout: const Duration(seconds: 8),
       responseType: ResponseType.bytes,
-      headers: hgMediaHeaders(),
     ),
   );
   final LinkedHashMap<String, Future<Uint8List>> _cache = LinkedHashMap();
@@ -58,16 +49,18 @@ class HgCoverRepository {
   }
 
   Future<Uint8List> load(String url) {
-    final cached = _cache.remove(url);
+    final key = HgImageOrigins.instance.candidates(url).first;
+    final cached = _cache.remove(key);
     if (cached != null) {
-      _cache[url] = cached;
+      _cache[key] = cached;
       return cached;
     }
-    final future = _load(url).catchError((Object error, StackTrace stackTrace) {
-      _cache.remove(url);
+    late final Future<Uint8List> future;
+    future = _load(url).catchError((Object error, StackTrace stackTrace) {
+      if (identical(_cache[key], future)) _cache.remove(key);
       Error.throwWithStackTrace(error, stackTrace);
     });
-    _cache[url] = future;
+    _cache[key] = future;
     while (_cache.length > _cacheLimit) {
       _cache.remove(_cache.keys.first);
     }
@@ -77,6 +70,10 @@ class HgCoverRepository {
   Future<Uint8List> _load(String url) async {
     final local = await readLocalCoverBytes(url);
     if (local != null) return local;
+    if ((url.startsWith('/') || url.startsWith('file:')) &&
+        HgImageOrigins.instance.candidates(url).first == url) {
+      throw const HgApiException('本地封面已失效');
+    }
     return _download(url);
   }
 
@@ -84,13 +81,20 @@ class HgCoverRepository {
     await _acquireSlot();
     try {
       Object? lastError;
-      final candidates = _candidateUrls(url);
-      for (var attempt = 0; attempt < 3; attempt++) {
-        final candidate = candidates[attempt % candidates.length];
+      final origins = HgImageOrigins.instance;
+      final attempted = <String>{};
+      while (attempted.length < 3) {
+        final candidates = origins
+            .candidates(url)
+            .where((c) => !attempted.contains(c));
+        if (candidates.isEmpty) break;
+        final candidate = candidates.first;
+        attempted.add(candidate);
         try {
           final response = await _dio.get<List<int>>(
             candidate,
             options: Options(
+              headers: hgMediaHeaders(),
               validateStatus: (status) =>
                   status != null && status >= 200 && status < 300,
             ),
@@ -99,15 +103,19 @@ class HgCoverRepository {
           if (bytes == null || bytes.isEmpty) {
             throw const HgApiException('封面加载失败');
           }
-          return await HgCoverCrypto.decryptOrPassThrough(
+          final image = await HgCoverCrypto.decryptOrPassThrough(
             Uint8List.fromList(bytes),
           );
+          origins.succeeded(candidate);
+          return image;
         } catch (error) {
           lastError = error;
-          if (attempt < 2) {
-            await Future<void>.delayed(
-              Duration(milliseconds: 180 * (attempt + 1)),
-            );
+          if (error is DioException &&
+              (error.type == DioExceptionType.connectionTimeout ||
+                  error.type == DioExceptionType.connectionError ||
+                  error.type == DioExceptionType.receiveTimeout ||
+                  (error.response?.statusCode ?? 0) >= 500)) {
+            origins.connectionFailed(candidate);
           }
         }
       }
@@ -115,22 +123,6 @@ class HgCoverRepository {
     } finally {
       _releaseSlot();
     }
-  }
-
-  List<String> _candidateUrls(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return [url];
-    final host = uri.host.toLowerCase();
-    final knownHosts = _fallbackOrigins
-        .map((origin) => Uri.parse(origin).host)
-        .toSet();
-    if (!knownHosts.contains(host) && !_legacyHosts.contains(host)) {
-      return [url];
-    }
-    return [
-      for (final origin in _fallbackOrigins)
-        Uri.parse(origin).replace(path: uri.path, query: uri.query).toString(),
-    ];
   }
 
   Future<void> _acquireSlot() async {
@@ -183,41 +175,44 @@ class HgCoverImage extends StatelessWidget {
       height: height,
       child: url.isEmpty
           ? _CoverPlaceholder(title: title)
-          : FutureBuilder<Uint8List>(
-              future: HgCoverRepository.instance.load(url),
-              builder: (context, snapshot) {
-                if (snapshot.hasData) {
-                  return LayoutBuilder(
-                    builder: (context, constraints) {
-                      final logicalWidth = constraints.maxWidth.isFinite
-                          ? constraints.maxWidth
-                          : (width ?? MediaQuery.sizeOf(context).width);
-                      final scale = MediaQuery.devicePixelRatioOf(
-                        context,
-                      ).clamp(1.0, 1.5);
-                      final cacheWidth = (logicalWidth * scale).round().clamp(
-                        160,
-                        900,
-                      );
-                      return Image.memory(
-                        snapshot.data!,
-                        width: width,
-                        height: height,
-                        fit: fit,
-                        cacheWidth: cacheWidth,
-                        gaplessPlayback: true,
-                        filterQuality: FilterQuality.low,
-                        errorBuilder: (context, error, stackTrace) =>
-                            _CoverPlaceholder(title: title),
-                      );
-                    },
-                  );
-                }
-                if (snapshot.hasError) {
-                  return _CoverPlaceholder(title: title, error: true);
-                }
-                return _CoverPlaceholder(title: title, loading: true);
-              },
+          : ListenableBuilder(
+              listenable: HgImageOrigins.instance,
+              builder: (context, _) => FutureBuilder<Uint8List>(
+                future: HgCoverRepository.instance.load(url),
+                builder: (context, snapshot) {
+                  if (snapshot.hasData) {
+                    return LayoutBuilder(
+                      builder: (context, constraints) {
+                        final logicalWidth = constraints.maxWidth.isFinite
+                            ? constraints.maxWidth
+                            : (width ?? MediaQuery.sizeOf(context).width);
+                        final scale = MediaQuery.devicePixelRatioOf(
+                          context,
+                        ).clamp(1.0, 1.5);
+                        final cacheWidth = (logicalWidth * scale).round().clamp(
+                          160,
+                          900,
+                        );
+                        return Image.memory(
+                          snapshot.data!,
+                          width: width,
+                          height: height,
+                          fit: fit,
+                          cacheWidth: cacheWidth,
+                          gaplessPlayback: true,
+                          filterQuality: FilterQuality.low,
+                          errorBuilder: (context, error, stackTrace) =>
+                              _CoverPlaceholder(title: title),
+                        );
+                      },
+                    );
+                  }
+                  if (snapshot.hasError) {
+                    return _CoverPlaceholder(title: title, error: true);
+                  }
+                  return _CoverPlaceholder(title: title, loading: true);
+                },
+              ),
             ),
     );
     final clipped = borderRadius == BorderRadius.zero

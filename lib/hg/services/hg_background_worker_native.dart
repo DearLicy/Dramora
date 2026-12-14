@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import '../api/hg_api.dart';
+import '../api/hg_image_origins.dart';
 import '../utils/hg_download_manager.dart';
 import 'hg_announcement_service.dart';
 import 'hg_notification_service.dart';
@@ -23,6 +24,7 @@ void hgBackgroundDispatcher() {
     final notifications =
         prefs.getBool(HgSettingsKeys.notificationsEnabled) ?? true;
     if (backgroundUpdates) {
+      HgImageOrigins.instance.restore(prefs);
       final source =
           prefs.getString('guomu.hg.source.active') ?? kHgDefaultBaseUrl;
       final api = HgApi(baseUrl: source, preferences: prefs);
