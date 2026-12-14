@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://dearlicy.github.io/dramora/"><strong>在线预览</strong></a>
+  <a href="https://dearlicy.github.io/Dramora/"><strong>在线预览</strong></a>
   ·
   <a href="https://github.com/DearLicy/dramora/releases"><strong>下载安装</strong></a>
   ·
@@ -37,7 +37,7 @@
 
 | 入口 | 地址 | 说明 |
 | --- | --- | --- |
-| Web 预览 | [dearlicy.github.io/dramora](https://dearlicy.github.io/dramora/) | GitHub Pages 只展示界面，不提供播放 |
+| Web 预览 | [dearlicy.github.io/Dramora](https://dearlicy.github.io/Dramora/) | GitHub Pages 只展示界面，不提供播放 |
 | 最新版本 | [GitHub Releases](https://github.com/DearLicy/dramora/releases) | APK 与未签名 IPA |
 | GitHub Actions | [Build Dramora](https://github.com/DearLicy/dramora/actions/workflows/build.yaml) | 自动校验、构建与发布 |
 

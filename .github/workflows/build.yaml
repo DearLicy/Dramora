@@ -55,13 +55,17 @@ jobs:
       - run: flutter pub get
       - name: Build static web
         run: |
+          base_href="/${GITHUB_REPOSITORY#*/}/"
           flutter build web \
             --release \
             --pwa-strategy=none \
             --no-wasm-dry-run \
-            --base-href="/dramora/" \
+            --base-href="$base_href" \
             --dart-define="HG_API_BASE=$HG_API_BASE" \
             --dart-define="HG_WEB_PREVIEW_ONLY=true"
+          grep -Fq "<base href=\"$base_href\">" build/web/index.html
+          test -s build/web/flutter_bootstrap.js
+          test -s build/web/main.dart.js
           touch build/web/.nojekyll
       - uses: actions/configure-pages@v5
         with:
@@ -84,6 +88,7 @@ jobs:
 
   build-android:
     needs: validate
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[pages only]')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -138,6 +143,7 @@ jobs:
 
   build-ios:
     needs: validate
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[pages only]')
     runs-on: macos-15
     timeout-minutes: 60
     steps:
