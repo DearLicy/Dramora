@@ -221,6 +221,25 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'duplicate cards and stale page metadata do not stall pagination',
+    (tester) async {
+      final api = _SearchApi();
+      await _mount(tester, api);
+      await _submit(tester, '重复列表');
+      api.pending.single.complete(_page([1, 1], pages: 2));
+      await tester.pump();
+      expect(api.requests, [('重复列表', 1), ('重复列表', 2)]);
+      expect(_shown(tester), [1]);
+
+      api.pending.last.complete(_page([1, 2, 2], pages: 2));
+      await tester.pump();
+      expect(_shown(tester), [1, 2]);
+      expect(api.requests, [('重复列表', 1), ('重复列表', 2)]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('a late pagination response cannot append to a different query', (
     tester,
   ) async {

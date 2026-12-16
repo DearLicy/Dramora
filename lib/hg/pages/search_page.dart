@@ -227,16 +227,17 @@ class _SearchPageState extends State<SearchPage> {
         size: 24,
       );
       if (!mounted || version != _requestVersion) return;
+      final existingItems = more ? _items : const <HgVideoCard>[];
+      final seen = existingItems.map((item) => item.id).toSet();
+      final nextItems = [
+        ...existingItems,
+        ...result.items.where((item) => seen.add(item.id)),
+      ];
       setState(() {
-        _items = more
-            ? [
-                ..._items,
-                ...result.items.where(
-                  (item) => !_items.any((old) => old.id == item.id),
-                ),
-              ]
-            : result.items;
-        _page = result.pagination.page;
+        _items = nextItems;
+        // Some sources repeat the previous page number in their metadata.
+        // Keep the cursor moving so a short list cannot reload forever.
+        _page = result.pagination.page < page ? page : result.pagination.page;
         _pages = result.pagination.pages;
         _submitted = text;
       });
