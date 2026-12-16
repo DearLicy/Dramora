@@ -4,12 +4,31 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
+    inputs:
+      build_mobile:
+        description: Build signed Android APK and unsigned iOS IPA without publishing
+        type: boolean
+        default: false
+      publish_release:
+        description: Publish only after the exact commit passes the release evidence gate
+        type: boolean
+        default: false
+      verified_sha:
+        description: Full commit SHA tested by the delegated release reviewers
+        type: string
+      candidate_run:
+        description: Successful Build Dramora run ID whose mobile artifacts were tested
+        type: string
+      evidence_issue:
+        description: Repository issue number containing the release verification report
+        type: string
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: guomu-main
@@ -39,7 +58,42 @@ jobs:
         run: 'python3 -m pip install --only-binary=:all: Pillow==12.2.0'
       - run: python3 -m unittest discover -s tool/tests -p 'test_sync_sources.py'
       - run: python3 -m unittest discover -s tool/tests -p 'test_publish_announcement.py'
+      - run: python3 -m unittest discover -s tool/tests -p 'test_release_evidence.py'
       - run: python3 tool/publish_announcement.py validate assets/data/announcements.json
+
+  release-gate:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    outputs:
+      apk_sha256: ${{ steps.evidence.outputs.apk_sha256 }}
+      ipa_sha256: ${{ steps.evidence.outputs.ipa_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check exact revision and independent release evidence
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_SHA: ${{ inputs.verified_sha }}
+          EVIDENCE_ISSUE: ${{ inputs.evidence_issue }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$VERIFIED_SHA" = "$GITHUB_SHA"
+          [[ "$EVIDENCE_ISSUE" =~ ^[1-9][0-9]*$ ]]
+          [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" > candidate-run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/jobs?per_page=100" > candidate-jobs.json
+          python3 tool/release_evidence.py candidate "$GITHUB_SHA" "$GITHUB_REPOSITORY" candidate-run.json candidate-jobs.json
+          gh api "repos/$GITHUB_REPOSITORY/issues/$EVIDENCE_ISSUE" \
+            | python3 tool/release_evidence.py report "$GITHUB_SHA" "$CANDIDATE_RUN"
+          printf 'Release verification: %s/%s/issues/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$EVIDENCE_ISSUE" >> "$GITHUB_STEP_SUMMARY"
 
   build-web:
     needs: validate
@@ -67,16 +121,23 @@ jobs:
           test -s build/web/flutter_bootstrap.js
           test -s build/web/main.dart.js
           touch build/web/.nojekyll
-      - uses: actions/configure-pages@v5
-        with:
-          enablement: true
       - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           path: build/web
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.build_mobile && !inputs.publish_release
+        with:
+          name: dramora-candidate-web
+          path: build/web
+          if-no-files-found: error
 
   deploy-pages:
     needs: build-web
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    permissions:
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -88,7 +149,7 @@ jobs:
 
   build-android:
     needs: validate
-    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[pages only]')
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.build_mobile && !inputs.publish_release }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -143,7 +204,7 @@ jobs:
 
   build-ios:
     needs: validate
-    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[pages only]')
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.build_mobile && !inputs.publish_release }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -162,29 +223,58 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs:
-      - build-android
-      - build-ios
-    if: ${{ github.ref == 'refs/heads/main' && always() && needs.build-android.result == 'success' && needs.build-ios.result == 'success' }}
+    needs: [release-gate, build-web]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          name: dramora-android
           path: release-assets
-          pattern: dramora-*
-          merge-multiple: true
-      - name: Publish GitHub Release
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dramora-ios
+          path: release-assets
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run }}
+      - name: Publish a new GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          REVIEWED_APK_SHA256: ${{ needs.release-gate.outputs.apk_sha256 }}
+          REVIEWED_IPA_SHA256: ${{ needs.release-gate.outputs.ipa_sha256 }}
         run: |
+          set -euo pipefail
           VERSION="$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | cut -d+ -f1)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           TAG="v${VERSION}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "果幕 ${TAG}" --notes-file release-notes.md
+          test -s "release-assets/Dramora-${VERSION}.apk"
+          shopt -s nullglob
+          ipas=(release-assets/*.ipa)
+          test "${#ipas[@]}" -eq 1
+          test -s "${ipas[0]}"
+          printf '%s  %s\n' "$REVIEWED_APK_SHA256" "release-assets/Dramora-${VERSION}.apk" \
+            "$REVIEWED_IPA_SHA256" "${ipas[0]}" | sha256sum --strict -c -
+
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG"; then
+            echo "::error::Tag $TAG already exists. Update pubspec.yaml to a new version."
+            exit 1
           else
-            gh release create "$TAG" \
-              --title "果幕 ${TAG}" \
-              --notes-file release-notes.md
+            test "$?" -eq 2
           fi
-          gh release upload "$TAG" release-assets/* --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists; refusing to overwrite it."
+            exit 1
+          fi
+          (cd release-assets && sha256sum -- *.apk *.ipa > SHA256SUMS.txt)
+          gh release create "$TAG" \
+            --target "$GITHUB_SHA" \
+            --title "果幕 ${TAG}" \
+            --notes-file release-notes.md \
+            "release-assets/Dramora-${VERSION}.apk" "${ipas[0]}" release-assets/SHA256SUMS.txt
