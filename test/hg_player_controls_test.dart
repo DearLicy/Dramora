@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/widgets/hg_playback_feedback.dart';
 import 'package:guomu/hg/widgets/hg_player_seek_bar.dart';
@@ -56,6 +57,37 @@ void main() {
     rebuild(() => position = const Duration(seconds: 61));
     await tester.pump();
     expect(tester.widget<Slider>(find.byType(Slider)).value, 0.61);
+  });
+
+  testWidgets('seek progress names the same control that can adjust position', (
+    tester,
+  ) async {
+    final commits = <double>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HgPlayerSeekBar(
+            position: const Duration(seconds: 10),
+            duration: const Duration(seconds: 100),
+            scrubbing: false,
+            showTimeLabels: false,
+            onScrubStart: (_) {},
+            onScrubUpdate: (_) {},
+            onScrubEnd: commits.add,
+          ),
+        ),
+      ),
+    );
+
+    final node = tester.getSemantics(find.bySemanticsLabel('播放进度'));
+    final data = node.getSemanticsData();
+    expect(data.label, '播放进度');
+    expect(data.value, '00:10，共 01:40');
+    expect(data.hasAction(SemanticsAction.increase), isTrue);
+    expect(data.hasAction(SemanticsAction.decrease), isTrue);
+    node.owner!.performAction(node.id, SemanticsAction.increase);
+    await tester.pump();
+    expect(commits.single, greaterThan(0.1));
   });
 
   testWidgets('paused feedback exposes a tappable play target', (tester) async {

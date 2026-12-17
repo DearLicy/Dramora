@@ -134,37 +134,40 @@ class HgPlayerSeekBarState extends State<HgPlayerSeekBar> {
                       showValueIndicator: ShowValueIndicator.never,
                       trackShape: const RoundedRectSliderTrackShape(),
                     ),
-                    child: Slider(
-                      value: fraction,
-                      secondaryTrackValue: durationMs <= 0
-                          ? 0
-                          : (widget.buffered.inMilliseconds / durationMs).clamp(
-                              fraction,
-                              1.0,
-                            ),
-                      semanticFormatterCallback: (value) =>
-                          '${_time(Duration(milliseconds: (durationMs * value).round()))}，共 ${_time(widget.duration)}',
-                      min: 0,
-                      max: 1,
-                      allowedInteraction: SliderInteraction.tapAndSlide,
-                      onChangeStart: durationMs <= 0 || widget.seeking
-                          ? null
-                          : (value) {
-                              setState(() => _dragFraction = value);
-                              widget.onScrubStart(value);
-                            },
-                      onChanged: durationMs <= 0 || widget.seeking
-                          ? null
-                          : (value) {
-                              setState(() => _dragFraction = value);
-                              widget.onScrubUpdate(value);
-                            },
-                      onChangeEnd: durationMs <= 0 || widget.seeking
-                          ? null
-                          : (value) {
-                              setState(() => _dragFraction = value);
-                              widget.onScrubEnd(value);
-                            },
+                    child: MergeSemantics(
+                      child: Semantics(
+                        label: '播放进度',
+                        child: Slider(
+                          value: fraction,
+                          secondaryTrackValue: durationMs <= 0
+                              ? 0
+                              : (widget.buffered.inMilliseconds / durationMs)
+                                    .clamp(fraction, 1.0),
+                          semanticFormatterCallback: (value) =>
+                              '${_time(Duration(milliseconds: (durationMs * value).round()))}，共 ${_time(widget.duration)}',
+                          min: 0,
+                          max: 1,
+                          allowedInteraction: SliderInteraction.tapAndSlide,
+                          onChangeStart: durationMs <= 0 || widget.seeking
+                              ? null
+                              : (value) {
+                                  setState(() => _dragFraction = value);
+                                  widget.onScrubStart(value);
+                                },
+                          onChanged: durationMs <= 0 || widget.seeking
+                              ? null
+                              : (value) {
+                                  setState(() => _dragFraction = value);
+                                  widget.onScrubUpdate(value);
+                                },
+                          onChangeEnd: durationMs <= 0 || widget.seeking
+                              ? null
+                              : (value) {
+                                  setState(() => _dragFraction = value);
+                                  widget.onScrubEnd(value);
+                                },
+                        ),
+                      ),
                     ),
                   ),
                   if (widget.scrubbing)
