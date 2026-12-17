@@ -22,6 +22,7 @@ class _DramaCategoryPageState extends State<DramaCategoryPage> {
   final _scroll = ScrollController();
   List<HgVideoCard> _videos = const [];
   String _sort = 'new';
+  int _loadGeneration = 0;
   int _page = 1;
   int _pages = 1;
   bool _loading = true;
@@ -46,9 +47,17 @@ class _DramaCategoryPageState extends State<DramaCategoryPage> {
     if (_page < _pages) _loadMore();
   }
 
+  bool _isCurrentRequest(int generation) =>
+      mounted && generation == _loadGeneration;
+
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
+    final sort = _sort;
     setState(() {
       _loading = true;
+      _loadingMore = false;
+      _page = 1;
+      _pages = 1;
       _error = null;
     });
     try {
@@ -56,32 +65,34 @@ class _DramaCategoryPageState extends State<DramaCategoryPage> {
         widget.category.route,
         page: 1,
         size: 24,
-        sort: _sort,
+        sort: sort,
       );
-      if (!mounted) return;
+      if (!_isCurrentRequest(generation)) return;
       setState(() {
         _videos = page.items;
         _page = page.pagination.page;
         _pages = page.pagination.pages;
       });
     } catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (_isCurrentRequest(generation)) setState(() => _error = error);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (_isCurrentRequest(generation)) setState(() => _loading = false);
     }
   }
 
   Future<void> _loadMore() async {
     if (_loading || _loadingMore || _page >= _pages) return;
+    final generation = _loadGeneration;
+    final sort = _sort;
     setState(() => _loadingMore = true);
     try {
       final page = await context.read<HgApi>().category(
         widget.category.route,
         page: _page + 1,
         size: 24,
-        sort: _sort,
+        sort: sort,
       );
-      if (!mounted) return;
+      if (!_isCurrentRequest(generation)) return;
       setState(() {
         _videos = [
           ..._videos,
@@ -93,15 +104,22 @@ class _DramaCategoryPageState extends State<DramaCategoryPage> {
         _pages = page.pagination.pages;
       });
     } catch (error) {
-      if (mounted) showHgSnack(context, cleanError(error));
+      if (mounted && generation == _loadGeneration) {
+        showHgSnack(context, cleanError(error));
+      }
     } finally {
-      if (mounted) setState(() => _loadingMore = false);
+      if (_isCurrentRequest(generation)) {
+        setState(() => _loadingMore = false);
+      }
     }
   }
 
   void _changeSort(String sort) {
     if (sort == _sort) return;
-    setState(() => _sort = sort);
+    setState(() {
+      _sort = sort;
+      _videos = const [];
+    });
     _load();
   }
 
