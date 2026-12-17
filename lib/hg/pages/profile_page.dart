@@ -26,6 +26,7 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   int _tab = 0;
+  int _libraryRequest = 0;
   bool _loading = true;
   Object? _error;
   final Map<int, List<HgPlaylistItem>> _cache = {};
@@ -42,8 +43,10 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _load({bool force = false}) async {
+    final tab = _tab;
+    final request = ++_libraryRequest;
     final auth = context.read<AuthController>();
-    if (_tab != 1 && !auth.isLoggedIn) {
+    if (tab != 1 && !auth.isLoggedIn) {
       if (mounted) {
         setState(() {
           _loading = false;
@@ -52,7 +55,7 @@ class _ProfilePageState extends State<ProfilePage> {
       }
       return;
     }
-    if (!force && _cache.containsKey(_tab)) {
+    if (!force && _cache.containsKey(tab)) {
       setState(() => _loading = false);
       return;
     }
@@ -62,7 +65,7 @@ class _ProfilePageState extends State<ProfilePage> {
     });
     try {
       final api = context.read<HgApi>();
-      final page = switch (_tab) {
+      final page = switch (tab) {
         0 => await api.myCollects(size: 30),
         1 => HgPage<HgPlaylistItem>(
           items: await HgLocalHistory.load(),
@@ -70,15 +73,20 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
         _ => await api.myLikes(size: 30),
       };
-      final items = _tab == 1
+      if (!mounted || request != _libraryRequest) return;
+      final items = tab == 1
           ? page.items
           : await _mergeLocalProgress(page.items);
-      if (!mounted) return;
-      setState(() => _cache[_tab] = items);
+      if (!mounted || request != _libraryRequest) return;
+      setState(() => _cache[tab] = items);
     } catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (mounted && request == _libraryRequest) {
+        setState(() => _error = error);
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && request == _libraryRequest) {
+        setState(() => _loading = false);
+      }
     }
   }
 

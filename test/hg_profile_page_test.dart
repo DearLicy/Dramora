@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -36,6 +37,14 @@ class _ProfileApi extends HgApi {
   Future<int> unreadMessageCount() async => 0;
 }
 
+class _DelayedProfileApi extends _ProfileApi {
+  final pending = Completer<HgPage<HgPlaylistItem>>();
+
+  @override
+  Future<HgPage<HgPlaylistItem>> myCollects({int page = 1, int size = 20}) =>
+      pending.future;
+}
+
 Future<void> _pumpProfile(
   WidgetTester tester, {
   required _ProfileApi api,
@@ -61,6 +70,50 @@ Future<void> _pumpProfile(
 }
 
 void main() {
+  for (final fails in [false, true]) {
+    testWidgets(
+      'history ignores a late collections ${fails ? 'error' : 'result'}',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final user = HgUser(id: 1, username: 'guest-test', nickname: 'Test');
+        SharedPreferences.setMockInitialValues({
+          'guomu.hg.token': 'test-token',
+          'guomu.hg.user': jsonEncode(user.toJson()),
+        });
+        final prefs = await SharedPreferences.getInstance();
+        final api = _DelayedProfileApi();
+        await _pumpProfile(tester, api: api, prefs: prefs);
+        await tester.tap(find.text('历史'));
+        await tester.pumpAndSettle();
+        expect(find.text('还没有观看记录'), findsOneWidget);
+        if (fails) {
+          api.pending.completeError(StateError('late test error'));
+        } else {
+          api.pending.complete(
+            const HgPage<HgPlaylistItem>(
+              items: [
+                HgPlaylistItem(
+                  id: 42,
+                  videoId: 42,
+                  title: '只在追剧列表中',
+                  cover: '',
+                ),
+              ],
+              pagination: HgPagination(page: 1, pages: 1, size: 30, total: 1),
+            ),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(find.text('还没有观看记录'), findsOneWidget);
+        expect(find.text('只在追剧列表中'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('guest profile keeps one login entry and shows sync benefits', (
     tester,
   ) async {
