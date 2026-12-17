@@ -32,6 +32,8 @@ class _VideoMorePageState extends State<VideoMorePage> {
   int _pages = 1;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _loadMoreFailed = false;
+  int _refreshGeneration = 0;
   Object? _error;
 
   @override
@@ -48,35 +50,48 @@ class _VideoMorePageState extends State<VideoMorePage> {
   }
 
   void _onScroll() {
-    if (!_scroll.hasClients || _scroll.position.extentAfter >= 480) return;
+    if (_loadMoreFailed ||
+        !_scroll.hasClients ||
+        _scroll.position.extentAfter >= 480) {
+      return;
+    }
     _load(reset: false);
   }
 
   Future<void> _load({required bool reset}) async {
     if (reset) {
+      _refreshGeneration++;
       setState(() {
         _loading = true;
+        _loadingMore = false;
+        _loadMoreFailed = false;
         _error = null;
         _page = 1;
+        _pages = 1;
       });
-    } else if (_loadingMore || _loading || _page >= _pages) {
-      return;
+    } else {
+      if (_loadingMore || _loading || _page >= _pages) return;
+      setState(() {
+        _loadingMore = true;
+        _loadMoreFailed = false;
+      });
     }
-    if (!reset) setState(() => _loadingMore = true);
+    final generation = _refreshGeneration;
+    final page = reset ? 1 : _page + 1;
     try {
       final api = context.read<HgApi>();
       final result = switch (widget.kind) {
         HgVideoMoreKind.recommend => await api.homeRecommendationsPage(
-          page: reset ? 1 : _page + 1,
+          page: page,
           size: 20,
         ),
         HgVideoMoreKind.newest => await api.feed(
-          page: reset ? 1 : _page + 1,
+          page: page,
           size: 24,
           sort: 'new',
         ),
       };
-      if (!mounted) return;
+      if (!mounted || generation != _refreshGeneration) return;
       setState(() {
         _items = reset
             ? result.items
@@ -90,9 +105,17 @@ class _VideoMorePageState extends State<VideoMorePage> {
         _pages = result.pagination.pages;
       });
     } catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (mounted && generation == _refreshGeneration) {
+        setState(() {
+          if (reset) {
+            _error = error;
+          } else {
+            _loadMoreFailed = true;
+          }
+        });
+      }
     } finally {
-      if (mounted) {
+      if (mounted && generation == _refreshGeneration) {
         setState(() {
           _loading = false;
           _loadingMore = false;
@@ -210,8 +233,16 @@ class _VideoMorePageState extends State<VideoMorePage> {
                           height: 20,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
+                      : _loadMoreFailed
+                      ? TextButton.icon(
+                          onPressed: () => _load(reset: false),
+                          icon: const Icon(Icons.refresh_rounded, size: 17),
+                          label: const Text('下一页加载失败，重试'),
+                        )
                       : Text(
-                          _items.isNotEmpty && _page >= _pages ? '已经到底了' : '',
+                          !_loading && _items.isNotEmpty && _page >= _pages
+                              ? '已经到底了'
+                              : '',
                           style: TextStyle(
                             color: theme.colorScheme.onSurface.withValues(
                               alpha: 0.3,
