@@ -75,11 +75,9 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
     }
     try {
       final detail = await context.read<HgApi>().video(widget.videoId);
-      final history = await HgLocalHistory.find(widget.videoId);
       if (mounted) {
         setState(() {
           _detail = detail;
-          _history = history;
         });
       }
     } catch (error) {
@@ -94,7 +92,18 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
         }
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        // Playback history lives on this device, even when metadata is offline.
+        final history = await HgLocalHistory.find(
+          widget.videoId,
+        ).catchError((Object _) => null);
+        if (mounted) {
+          setState(() {
+            _history = history;
+            _loading = false;
+          });
+        }
+      }
     }
   }
 
@@ -306,6 +315,12 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
     final cover = detail?.cover ?? fallback?.cover ?? '';
     final theme = Theme.of(context);
     final episodes = detail?.episodes ?? const <HgEpisode>[];
+    final historyEpisode = _history?.lastEpisode ?? 0;
+    final canResume =
+        historyEpisode > 0 &&
+        (episodes.isEmpty ||
+            episodes.any((episode) => episode.number == historyEpisode));
+    final firstEpisode = episodes.isEmpty ? 1 : episodes.first.number;
     final favorite = context.watch<AuthController>().isFavorite(widget.videoId);
 
     return Scaffold(
@@ -374,9 +389,9 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
                   label: Text(
                     detail == null
                         ? '加载中…'
-                        : (_history?.lastEpisode ?? 0) > 0
-                        ? '继续观看 · 第 ${_history!.lastEpisode} 集'
-                        : '立即播放 · 第 1 集',
+                        : canResume
+                        ? '继续观看 · 第 $historyEpisode 集'
+                        : '立即播放 · 第 $firstEpisode 集',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

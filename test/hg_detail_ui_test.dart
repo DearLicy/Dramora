@@ -81,6 +81,85 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final savedEpisode in [4, 3]) {
+    testWidgets(
+      'offline detail uses playable episodes with history at episode $savedEpisode',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        HgLocalHistory.resetQueueForTesting();
+        await HgLocalHistory.save(
+          videoId: 19,
+          title: '部分缓存短剧',
+          cover: '',
+          episode: savedEpisode,
+          totalEpisodes: 6,
+          positionMs: 12000,
+        );
+        final api = _OfflineDetailApi();
+        const task = HgDownloadTask(
+          videoId: 19,
+          title: '部分缓存短剧',
+          cover: '',
+          totalEpisodes: 6,
+          state: '已缓存',
+          episodes: {
+            2: HgDownloadedEpisode(
+              number: 2,
+              directory: '',
+              manifestPath: '',
+              bytes: 1,
+              updatedAt: '',
+            ),
+            4: HgDownloadedEpisode(
+              number: 4,
+              directory: '',
+              manifestPath: '',
+              bytes: 1,
+              updatedAt: '',
+            ),
+          },
+        );
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              Provider<HgApi>.value(value: api),
+              ChangeNotifierProvider(create: (_) => AuthController(api, prefs)),
+              ChangeNotifierProvider(
+                create: (_) => HgDownloadManager(api, prefs),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildHgTheme(Brightness.dark),
+              home: const DramaDetailPage(videoId: 19, downloadTask: task),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text(savedEpisode == 4 ? '继续观看 · 第 4 集' : '立即播放 · 第 2 集'),
+          findsOneWidget,
+        );
+        final play = tester.widget<FilledButton>(
+          find.byKey(const ValueKey('hg-detail-play')),
+        );
+        expect(play.onPressed, isNotNull);
+
+        await tester.tap(find.bySemanticsLabel('更多操作'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('清除本剧观看记录'));
+        await tester.pumpAndSettle();
+        expect(await HgLocalHistory.find(19), isNull);
+        expect(find.text('立即播放 · 第 2 集'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('cached drama detail and play action remain available offline', (
     tester,
   ) async {
