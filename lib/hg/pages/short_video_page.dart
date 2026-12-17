@@ -66,7 +66,7 @@ class _ShortVideoPageState extends State<ShortVideoPage>
   int _currentPositionMs = 0;
   int _currentDurationMs = 0;
   bool _loading = true;
-  bool _loadingNextDrama = false;
+  Future<void>? _nextDramaLoad;
   bool _chromeVisible = true;
   bool _speedLocked = false;
   bool _applicationActive = true;
@@ -261,12 +261,24 @@ class _ShortVideoPageState extends State<ShortVideoPage>
   }
 
   Future<void> _ensureNextDrama() async {
-    if (_loadingNextDrama ||
-        _lastLoadedDramaIndex >= widget.videoIds.length - 1 ||
+    // Autoplay at the end of an episode must join an in-flight prefetch,
+    // rather than treating the temporarily empty next page as the end.
+    final pending = _nextDramaLoad;
+    if (pending != null) return pending;
+    if (_lastLoadedDramaIndex >= widget.videoIds.length - 1 ||
         _entries.length - _currentPage > 8) {
       return;
     }
-    _loadingNextDrama = true;
+    final load = _loadNextDrama();
+    _nextDramaLoad = load;
+    try {
+      await load;
+    } finally {
+      _nextDramaLoad = null;
+    }
+  }
+
+  Future<void> _loadNextDrama() async {
     try {
       final nextIndex = _lastLoadedDramaIndex + 1;
       final videoId = widget.videoIds[nextIndex];
@@ -294,8 +306,6 @@ class _ShortVideoPageState extends State<ShortVideoPage>
       });
     } catch (_) {
       // 预加载失败不打断当前播放，到边界时会再次尝试。
-    } finally {
-      _loadingNextDrama = false;
     }
   }
 
@@ -380,20 +390,18 @@ class _ShortVideoPageState extends State<ShortVideoPage>
   }
 
   Future<void> _playNext() async {
-    if (_currentPage < _entries.length - 1) {
-      await _pageController.nextPage(
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      );
+    final endedPage = _currentPage;
+    if (endedPage >= _entries.length - 1) await _ensureNextDrama();
+    if (!mounted ||
+        !_pageController.hasClients ||
+        _currentPage != endedPage ||
+        endedPage >= _entries.length - 1) {
       return;
     }
-    await _ensureNextDrama();
-    if (mounted && _currentPage < _entries.length - 1) {
-      await _pageController.nextPage(
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      );
-    }
+    await _pageController.nextPage(
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   void _cleanScreen() => setState(() => _chromeVisible = false);

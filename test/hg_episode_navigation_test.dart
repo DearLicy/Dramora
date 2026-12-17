@@ -18,23 +18,32 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
-HgVideoDetail _detail({List<int>? numbers}) => HgVideoDetail.fromJson({
-  'id': 1,
-  'title': '仅供回归测试的短剧',
-  'cover': '',
-  'episode_count': 90,
-  'total_episodes': 90,
-  'is_finished': true,
-  'episodes': [
-    for (final n in numbers ?? List.generate(90, (i) => i + 1)) {'ep_num': n},
-  ],
-});
+HgVideoDetail _detail({int id = 1, List<int>? numbers}) =>
+    HgVideoDetail.fromJson({
+      'id': id,
+      'title': '仅供回归测试的短剧',
+      'cover': '',
+      'episode_count': 90,
+      'total_episodes': 90,
+      'is_finished': true,
+      'episodes': [
+        for (final n in numbers ?? List.generate(90, (i) => i + 1))
+          {'ep_num': n},
+      ],
+    });
 
 class _EpisodeApi extends HgApi {
   _EpisodeApi() : super(baseUrl: 'https://example.test');
   final requests = <int>[];
+  final videoRequests = <int>[];
+  final videoDetails = <int, Future<HgVideoDetail>>{};
   @override
-  Future<HgVideoDetail> video(int id) async => _detail();
+  Future<HgVideoDetail> video(int id) async {
+    videoRequests.add(id);
+    final detail = videoDetails[id];
+    return detail == null ? _detail(id: id) : await detail;
+  }
+
   @override
   Future<HgPlayInfo> playback(int videoId, int episode) async {
     requests.add(episode);
@@ -249,6 +258,81 @@ void main() {
       );
       await _frames(tester);
       expect(platform.episodes[platform.active], 32);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await _frames(tester, 2);
+    },
+  );
+
+  testWidgets(
+    'autoplay waits for next drama already preloading when the finale ends',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      HgLocalHistory.resetQueueForTesting();
+      final nextDetail = Completer<HgVideoDetail>();
+      api.videoDetails[1] = Future.value(_detail(numbers: [1]));
+      api.videoDetails[2] = nextDetail.future;
+
+      await tester.pumpWidget(host(const ShortVideoPage(videoIds: [1, 2])));
+      await _frames(tester);
+      expect(api.videoRequests, [1, 2]);
+      final finale = platform.active;
+      expect(platform.episodes[finale], 1);
+      platform.events[finale]!.add(
+        VideoEvent(eventType: VideoEventType.completed),
+      );
+      await _frames(tester, 3);
+      expect(api.videoRequests, [1, 2]);
+      expect(api.requests, [1]);
+
+      nextDetail.complete(_detail(id: 2, numbers: [2]));
+      await _frames(tester, 24);
+      expect(
+        platform.playing.entries
+            .where((e) => e.value)
+            .map((e) => platform.episodes[e.key]),
+        [2],
+      );
+      expect(api.videoRequests, [1, 2]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await _frames(tester, 2);
+    },
+  );
+
+  testWidgets(
+    'a delayed next drama does not override a manual episode change',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      HgLocalHistory.resetQueueForTesting();
+      final nextDetail = Completer<HgVideoDetail>();
+      api.videoDetails[1] = Future.value(_detail(numbers: [1, 2]));
+      api.videoDetails[2] = nextDetail.future;
+
+      await tester.pumpWidget(
+        host(const ShortVideoPage(videoIds: [1, 2], initialEpisode: 2)),
+      );
+      await _frames(tester);
+      expect(api.videoRequests, [1, 2]);
+      final finale = platform.active;
+      expect(platform.episodes[finale], 2);
+      platform.events[finale]!.add(
+        VideoEvent(eventType: VideoEventType.completed),
+      );
+      await _frames(tester, 2);
+      await tester.dragFrom(const Offset(170, 230), const Offset(0, 650));
+      await _frames(tester);
+      expect(platform.episodes[platform.active], 1);
+
+      nextDetail.complete(_detail(id: 2, numbers: [3]));
+      await _frames(tester, 24);
+      expect(platform.episodes[platform.active], 1);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       await _frames(tester, 2);
