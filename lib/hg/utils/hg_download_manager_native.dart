@@ -25,6 +25,7 @@ class HgDownloadManager extends ChangeNotifier {
   final SharedPreferences _prefs;
   final List<HgDownloadTask> _tasks = [];
   final Set<int> _queuedVideoIds = <int>{};
+  final Map<int, Object> _pendingResumes = {};
   final Map<int, Future<String>> _coverJobs = <int, Future<String>>{};
   Future<void> _queue = Future<void>.value();
   bool _restored = false;
@@ -99,14 +100,9 @@ class HgDownloadManager extends ChangeNotifier {
     try {
       await Future<void>.delayed(const Duration(milliseconds: 1200));
       for (final task in interrupted) {
-        if (taskFor(task.videoId) == null) continue;
+        if (taskFor(task.videoId)?.state != '等待恢复') continue;
         try {
-          final detail = await _api.video(task.videoId);
-          await startDramaDownload(
-            detail,
-            autoUpdate: task.autoUpdate,
-            downloadNow: true,
-          );
+          await resumeDownload(task.videoId);
         } catch (error) {
           final current = taskFor(task.videoId);
           if (current != null) {
@@ -176,14 +172,29 @@ class HgDownloadManager extends ChangeNotifier {
 
   Future<void> resumeDownload(int videoId) async {
     await restore();
-    final task = taskFor(videoId);
-    if (task == null) return;
-    final detail = await _api.video(videoId);
-    await startDramaDownload(
-      detail,
-      autoUpdate: task.autoUpdate,
-      downloadNow: true,
-    );
+    if (taskFor(videoId) == null || _pendingResumes.containsKey(videoId)) {
+      return;
+    }
+
+    final request = Object();
+    _pendingResumes[videoId] = request;
+    try {
+      final detail = await _api.video(videoId);
+      // Removing a download (including clear-all) invalidates metadata already
+      // in flight, even if a new task with the same ID has since been added.
+      if (_pendingResumes[videoId] != request) return;
+      final current = taskFor(videoId);
+      if (current == null) return;
+      await startDramaDownload(
+        detail,
+        autoUpdate: current.autoUpdate,
+        downloadNow: true,
+      );
+    } catch (_) {
+      if (_pendingResumes[videoId] == request) rethrow;
+    } finally {
+      if (_pendingResumes[videoId] == request) _pendingResumes.remove(videoId);
+    }
   }
 
   Future<void> setAutoUpdate(int videoId, bool value) async {
@@ -299,6 +310,7 @@ class HgDownloadManager extends ChangeNotifier {
 
   Future<void> remove(int videoId) async {
     await restore();
+    _pendingResumes.remove(videoId);
     final removedCover = taskFor(videoId)?.localCover ?? '';
     _tasks.removeWhere((task) => task.videoId == videoId);
     await _deleteDirectory(await _dramaDirectory(videoId));
@@ -309,6 +321,7 @@ class HgDownloadManager extends ChangeNotifier {
 
   Future<void> clear() async {
     await restore();
+    _pendingResumes.clear();
     final dir = await _downloadRoot();
     if (await dir.exists()) await dir.delete(recursive: true);
     await _deleteDirectory(await _coverRoot());

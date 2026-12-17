@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/models/hg_download_models.dart';
@@ -24,6 +26,18 @@ class _ResumeApi extends HgApi {
   }
 }
 
+class _DelayedResumeApi extends _ResumeApi {
+  final started = Completer<void>();
+  final reply = Completer<void>();
+
+  @override
+  Future<HgVideoDetail> video(int id) async {
+    started.complete();
+    await reply.future;
+    return super.video(id);
+  }
+}
+
 class _ResumeDownloads extends HgDownloadManager {
   _ResumeDownloads(super.api, super.prefs);
 
@@ -40,6 +54,52 @@ class _ResumeDownloads extends HgDownloadManager {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final removeOne in [true, false]) {
+    test(
+      'pending resume does not restart a ${removeOne ? 'removed' : 'cleared'} task',
+      () async {
+        final root = await Directory('.tmp').create(recursive: true);
+        final docs = await root.createTemp('download-remove-race-');
+        addTearDown(() => docs.delete(recursive: true));
+        const channel = MethodChannel('plugins.flutter.io/path_provider');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'getApplicationDocumentsDirectory');
+          return docs.path;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final task = const HgDownloadTask(
+          videoId: 10586,
+          title: '继续下载测试',
+          cover: '',
+          totalEpisodes: 6,
+          state: '已暂停',
+        );
+        SharedPreferences.setMockInitialValues({
+          'guomu.downloads.v1': jsonEncode([task.toJson()]),
+        });
+        final prefs = await SharedPreferences.getInstance();
+        final api = _DelayedResumeApi();
+        final manager = _ResumeDownloads(api, prefs);
+        addTearDown(manager.dispose);
+        final resume = manager.resumeDownload(task.videoId);
+        await api.started.future;
+        if (removeOne) {
+          await manager.remove(task.videoId);
+        } else {
+          await manager.clear();
+        }
+        api.reply.complete();
+        await resume;
+        expect(manager.tasks, isEmpty);
+        expect(manager.resumed, isEmpty);
+      },
+    );
+  }
+
   test(
     'interrupted downloads are marked then resumed after app restore',
     () async {
