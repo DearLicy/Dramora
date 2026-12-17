@@ -240,6 +240,35 @@ void main() {
     },
   );
 
+  testWidgets(
+    'empty search waits for the last page and exposes pagination retry',
+    (tester) async {
+      final api = _SearchApi();
+      await _mount(tester, api);
+
+      await _submit(tester, '空白页');
+      api.pending.single.complete(_page([], pages: 2));
+      await tester.pump();
+      expect(api.requests, [('空白页', 1), ('空白页', 2)]);
+      await tester.pump();
+      expect(find.text('没有找到相关内容'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      api.pending.last.completeError(Exception('temporary failure'));
+      await tester.pump();
+      expect(find.text('没有找到相关内容'), findsNothing);
+      await tester.tap(find.text('加载中断，点此重试'));
+      await tester.pump();
+      expect(api.requests, [('空白页', 1), ('空白页', 2), ('空白页', 2)]);
+
+      api.pending.last.complete(_page([], page: 2, pages: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('没有找到相关内容'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('a late pagination response cannot append to a different query', (
     tester,
   ) async {

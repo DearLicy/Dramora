@@ -466,7 +466,7 @@ class _SearchPageState extends State<SearchPage> {
                 ),
               ),
             ),
-            if (_items.isEmpty)
+            if (_items.isEmpty && _page >= _pages)
               SliverToBoxAdapter(
                 child: HgEmptyState(
                   icon: Icons.search_off_rounded,
@@ -474,7 +474,7 @@ class _SearchPageState extends State<SearchPage> {
                   message: '换个关键词试试，或到分类剧场逛逛',
                 ),
               )
-            else
+            else if (_items.isNotEmpty)
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
                 sliver: SliverGrid(
