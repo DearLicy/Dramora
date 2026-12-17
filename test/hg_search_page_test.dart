@@ -62,8 +62,9 @@ Future<void> _mount(
   WidgetTester tester,
   _SearchApi api, {
   bool dark = false,
+  Size viewport = const Size(390, 844),
 }) async {
-  tester.view.physicalSize = const Size(390, 844);
+  tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -99,6 +100,26 @@ List<int> _shown(WidgetTester tester) => tester
     .toList();
 
 void main() {
+  for (final viewport in [const Size(390, 844), const Size(1360, 900)]) {
+    testWidgets('search stays centered and readable at ${viewport.width}px', (
+      tester,
+    ) async {
+      final api = _SearchApi();
+      await _mount(tester, api, viewport: viewport);
+      final screen = find.byType(Scaffold);
+      final expectedWidth = viewport.width < 920 ? viewport.width : 920.0;
+      expect(tester.getSize(screen).width, expectedWidth);
+      expect(tester.getCenter(screen).dx, viewport.width / 2);
+      expect(tester.getSize(screen).height, viewport.height);
+
+      await _submit(tester, '宽屏搜索');
+      api.pending.single.complete(_page([1]));
+      await tester.pumpAndSettle();
+      expect(_shown(tester), [1]);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('newer search wins over a late response for a previous query', (
     tester,
   ) async {

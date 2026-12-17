@@ -268,7 +268,7 @@ class _SearchPageState extends State<SearchPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final hasSearch = _submitted.isNotEmpty && !_editing;
-    return Scaffold(
+    final screen = Scaffold(
       appBar: AppBar(
         toolbarHeight: 64,
         titleSpacing: 0,
@@ -535,6 +535,16 @@ class _SearchPageState extends State<SearchPage> {
             ),
           ],
         ],
+      ),
+    );
+    return ColoredBox(
+      color: theme.scaffoldBackgroundColor,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 920),
+          child: screen,
+        ),
       ),
     );
   }
