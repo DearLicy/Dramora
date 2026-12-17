@@ -113,13 +113,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _loadCacheSize() async {
     final api = context.read<HgApi>();
-    final downloads = context.read<HgDownloadManager>();
     final contentBytes = await api.cacheSizeBytes();
     final mediaBytes = await HgMediaCache.sizeBytes();
-    final downloadBytes = await downloads.sizeBytes();
-    if (mounted) {
-      setState(() => _cacheBytes = contentBytes + mediaBytes + downloadBytes);
-    }
+    if (mounted) setState(() => _cacheBytes = contentBytes + mediaBytes);
   }
 
   Future<void> _clearCache() async {
@@ -127,7 +123,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final confirmed = await showHgConfirmSheet(
       context,
       title: '清除缓存？',
-      message: '会清除内容、封面和已预加载的视频分片，不会退出登录，也不会删除收藏、历史或资料。',
+      message: '会清除内容、封面和已预加载的视频分片。已下载短剧会保留，不影响登录、收藏、历史或资料。',
       confirmLabel: '清除缓存',
       icon: Icons.cleaning_services_outlined,
     );
@@ -220,7 +216,21 @@ class _SettingsPageState extends State<SettingsPage> {
     final auth = context.watch<AuthController>();
     final source = context.watch<SourceController>();
     final theme = context.watch<ThemeController>();
-    final downloads = context.watch<HgDownloadManager>();
+    final downloads = context.watch<HgDownloadManager>().tasks;
+    final activeDownloads = downloads
+        .where((task) => task.isDownloading)
+        .length;
+    final offlineBytes = downloads.fold<int>(
+      0,
+      (total, task) => total + task.downloadedBytes,
+    );
+    final downloadsSummary = downloads.isEmpty
+        ? '离线缓存、下载进度与网速'
+        : [
+            '${downloads.length} 部短剧',
+            if (offlineBytes > 0) '离线占用 ${_formatBytes(offlineBytes)}',
+            if (activeDownloads > 0) '$activeDownloads 个任务进行中',
+          ].join(' · ');
     final announcements = context.watch<HgAnnouncementController>();
     final user = auth.user;
     return Scaffold(
@@ -284,9 +294,7 @@ class _SettingsPageState extends State<SettingsPage> {
               _SettingsRow(
                 leading: const _RowIcon(Icons.download_for_offline_outlined),
                 title: '我的下载',
-                subtitle: downloads.tasks.isEmpty
-                    ? '离线缓存、下载进度与网速'
-                    : '${downloads.tasks.length} 部短剧 · ${downloads.tasks.where((item) => item.isDownloading).length} 个任务进行中',
+                subtitle: downloadsSummary,
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
