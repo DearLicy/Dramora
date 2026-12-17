@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/models/hg_download_models.dart';
@@ -174,11 +175,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已下载短剧'), findsOneWidget);
 
+    final semantics = tester.ensureSemantics();
+    await tester.pump();
+    final deleteAction = find.bySemanticsLabel('删除');
+    expect(deleteAction, findsNothing);
     final swipe = find.byKey(const ValueKey('hg-download-swipe-20001'));
     await tester.drag(swipe, const Offset(-100, 0));
     await tester.pumpAndSettle();
+    expect(deleteAction, findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('hg-download-delete-20001')));
     await tester.pump();
     expect(manager.removeCalls, 1);
+    expect(deleteAction, findsNothing);
+    Future<void> runAccessibleAction(String label) async {
+      final action = find.byWidgetPredicate(
+        (w) =>
+            w is Semantics &&
+            (w.properties.customSemanticsActions?.keys.any(
+                  (action) => action.label == label,
+                ) ??
+                false),
+      );
+      final node = tester.getSemantics(action);
+      final actionId = CustomSemanticsAction.getIdentifier(
+        CustomSemanticsAction(label: label),
+      );
+      expect(
+        node.getSemanticsData().customSemanticsActionIds,
+        contains(actionId),
+      );
+      node.owner!.performAction(
+        node.id,
+        SemanticsAction.customAction,
+        actionId,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await runAccessibleAction('显示删除按钮');
+    expect(deleteAction, findsOneWidget);
+    await runAccessibleAction('关闭删除按钮');
+    expect(deleteAction, findsNothing);
+    expect(
+      manager.removeCalls,
+      1,
+      reason: 'Revealing or hiding is not deleting',
+    );
+    semantics.dispose();
   });
 }

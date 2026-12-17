@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:provider/provider.dart';
 
 import '../models/hg_download_models.dart';
@@ -178,9 +179,13 @@ class _SwipeDeleteTileState extends State<_SwipeDeleteTile> {
     final shouldOpen =
         details.primaryVelocity != null && details.primaryVelocity! < -240 ||
         _offset < -_actionWidth / 2;
+    _setOpen(shouldOpen);
+  }
+
+  void _setOpen(bool open) {
     setState(() {
-      _open = shouldOpen;
-      _offset = shouldOpen ? -_actionWidth : 0;
+      _open = open;
+      _offset = open ? -_actionWidth : 0;
     });
   }
 
@@ -195,33 +200,40 @@ class _SwipeDeleteTileState extends State<_SwipeDeleteTile> {
               alignment: Alignment.centerRight,
               child: SizedBox(
                 width: _actionWidth,
-                child: Material(
-                  color: const Color(0xFFE5484D),
-                  child: InkWell(
-                    key: widget.deleteKey,
-                    onTap: () async {
-                      await widget.onDelete();
-                      if (mounted) {
-                        setState(() {
-                          _open = false;
-                          _offset = 0;
-                        });
-                      }
-                    },
-                    child: const Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.delete_outline_rounded, color: Colors.white),
-                        SizedBox(height: 4),
-                        Text(
-                          '删除',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
+                child: ExcludeSemantics(
+                  excluding: !_open,
+                  child: ExcludeFocus(
+                    excluding: !_open,
+                    child: IgnorePointer(
+                      ignoring: !_open,
+                      child: Material(
+                        color: const Color(0xFFE5484D),
+                        child: InkWell(
+                          key: widget.deleteKey,
+                          onTap: () async {
+                            await widget.onDelete();
+                            if (mounted) _setOpen(false);
+                          },
+                          child: const Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.delete_outline_rounded,
+                                color: Colors.white,
+                              ),
+                              SizedBox(height: 4),
+                              Text(
+                                '删除',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -234,7 +246,21 @@ class _SwipeDeleteTileState extends State<_SwipeDeleteTile> {
               behavior: HitTestBehavior.opaque,
               onHorizontalDragUpdate: _onDragUpdate,
               onHorizontalDragEnd: _onDragEnd,
-              child: IgnorePointer(ignoring: _open, child: widget.child),
+              child: Semantics(
+                customSemanticsActions: {
+                  CustomSemanticsAction(
+                    label: _open ? '关闭删除按钮' : '显示删除按钮',
+                  ): () =>
+                      _setOpen(!_open),
+                },
+                child: ExcludeSemantics(
+                  excluding: _open,
+                  child: ExcludeFocus(
+                    excluding: _open,
+                    child: IgnorePointer(ignoring: _open, child: widget.child),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
