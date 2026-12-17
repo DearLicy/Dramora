@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:provider/provider.dart';
 
 import '../api/hg_api.dart';
+import '../auth/app_controllers.dart';
 import '../models/hg_models.dart';
 import '../theme/hg_theme.dart';
 import '../utils/hg_format.dart';
@@ -183,6 +186,8 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
   List<HgUserMessage> _items = const [];
   bool _loading = true;
   bool _markingAll = false;
+  bool _messageSheetOpen = false;
+  final Set<int> _reading = {};
   Object? _error;
 
   int get _unread => _items.where((item) => !item.isRead).length;
@@ -208,13 +213,25 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
     }
   }
 
-  Future<void> _markRead(HgUserMessage message) async {
-    if (message.isRead) return;
+  Future<void> _markRead(
+    HgUserMessage message, {
+    bool interactive = true,
+  }) async {
+    if (message.isRead || !_reading.add(message.id)) return;
     try {
-      final updated = await runAuthenticated(context, () async {
-        await context.read<HgApi>().markMessageRead(message.id);
+      final api = context.read<HgApi>();
+      Future<bool> sendReceipt() async {
+        await api.markMessageRead(message.id);
         return true;
-      });
+      }
+
+      final bool? updated;
+      if (interactive) {
+        updated = await runAuthenticated(context, sendReceipt);
+      } else {
+        if (!context.read<AuthController>().isLoggedIn) return;
+        updated = await sendReceipt();
+      }
       if (updated != true || !mounted) return;
       setState(
         () => _items = _items
@@ -225,7 +242,9 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
             .toList(growable: false),
       );
     } catch (error) {
-      if (mounted) showHgSnack(context, cleanError(error));
+      if (mounted && interactive) showHgSnack(context, cleanError(error));
+    } finally {
+      _reading.remove(message.id);
     }
   }
 
@@ -268,9 +287,21 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
   }
 
   Future<void> _openMessage(HgUserMessage message) async {
-    await _markRead(message);
-    if (!mounted) return;
-    await showHgAdaptiveSheetBuilder<void>(
+    if (!mounted || _messageSheetOpen) return;
+    _messageSheetOpen = true;
+    try {
+      final closed = _showMessageSheet(message);
+      // The list response already included the body; receipt sync is optional
+      // for viewing it. Keep the unread indicator until the server confirms.
+      unawaited(_markRead(message, interactive: false));
+      await closed;
+    } finally {
+      _messageSheetOpen = false;
+    }
+  }
+
+  Future<void> _showMessageSheet(HgUserMessage message) {
+    return showHgAdaptiveSheetBuilder<void>(
       context,
       childScrollable: true,
       builder: (context) => Container(
