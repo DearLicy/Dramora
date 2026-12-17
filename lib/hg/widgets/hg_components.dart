@@ -744,6 +744,7 @@ class _HgLoadingState extends State<HgLoading>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
   bool _visible = true;
+  bool _reducedMotion = false;
 
   @override
   void initState() {
@@ -760,6 +761,7 @@ class _HgLoadingState extends State<HgLoading>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _visible = TickerMode.of(context);
+    _reducedMotion = MediaQuery.disableAnimationsOf(context);
     _syncAnimation();
   }
 
@@ -776,7 +778,7 @@ class _HgLoadingState extends State<HgLoading>
   }
 
   void _syncAnimation() {
-    if (_visible) {
+    if (_visible && !_reducedMotion) {
       if (!_controller.isAnimating) _controller.repeat();
     } else if (_controller.isAnimating) {
       _controller.stop();
@@ -807,12 +809,15 @@ class _HgLoadingState extends State<HgLoading>
         height: height,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(radius),
-          gradient: LinearGradient(
-            begin: Alignment(position, 0),
-            end: Alignment(position + 1.15, 0),
-            colors: [edge, peak, edge],
-            stops: const [0.2, 0.5, 0.8],
-          ),
+          color: _reducedMotion ? edge : null,
+          gradient: _reducedMotion
+              ? null
+              : LinearGradient(
+                  begin: Alignment(position, 0),
+                  end: Alignment(position + 1.15, 0),
+                  colors: [edge, peak, edge],
+                  stops: const [0.2, 0.5, 0.8],
+                ),
         ),
       ),
     );
