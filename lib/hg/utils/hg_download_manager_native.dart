@@ -26,11 +26,13 @@ class HgDownloadManager extends ChangeNotifier {
   final List<HgDownloadTask> _tasks = [];
   final Set<int> _queuedVideoIds = <int>{};
   final Map<int, Object> _pendingResumes = {};
+  final Map<int, Object> _pendingUpdateChecks = {};
   final Map<int, Future<String>> _coverJobs = <int, Future<String>>{};
   Future<void> _queue = Future<void>.value();
   bool _restored = false;
   Future<void>? _restoring;
   bool _resuming = false;
+  bool _clearing = false;
   int _activeBackgroundJobs = 0;
 
   Future<void> Function(HgDownloadTask task, int newEpisode)? onUpdateFound;
@@ -126,9 +128,28 @@ class HgDownloadManager extends ChangeNotifier {
     HgVideoDetail detail, {
     bool? autoUpdate,
     bool downloadNow = true,
+  }) => _startDramaDownload(
+    detail,
+    autoUpdate: autoUpdate,
+    downloadNow: downloadNow,
+  );
+
+  Future<void> _startDramaDownload(
+    HgVideoDetail detail, {
+    bool? autoUpdate,
+    bool downloadNow = true,
+    Object? updateCheck,
   }) async {
     await restore();
     final existing = taskFor(detail.id);
+    if (updateCheck != null &&
+        (_pendingUpdateChecks[detail.id] != updateCheck ||
+            existing == null ||
+            !existing.tracking ||
+            !existing.autoUpdate ||
+            existing.isDownloading)) {
+      return;
+    }
     final shouldAutoUpdate =
         autoUpdate ?? existing?.autoUpdate ?? autoUpdateDefault;
     final initial =
@@ -162,6 +183,9 @@ class HgDownloadManager extends ChangeNotifier {
     );
     _upsert(task);
     await _persist();
+    if (updateCheck != null && _pendingUpdateChecks[detail.id] != updateCheck) {
+      return;
+    }
     if (task.localCover.isEmpty && task.cover.isNotEmpty) {
       unawaited(_ensureLocalCover(detail.id, detail.cover));
     }
@@ -215,33 +239,58 @@ class HgDownloadManager extends ChangeNotifier {
 
   Future<void> checkForUpdates() async {
     await restore();
-    final candidates = _tasks
-        .where((task) => task.tracking)
-        .toList(growable: false);
-    for (final task in candidates) {
+    if (_clearing) return;
+    // Reserve each current task before awaiting. Deletion or clear-all
+    // invalidates the reservation, even if the same drama is added again.
+    final checks = <int, Object>{};
+    for (final task in _tasks) {
+      if (!task.tracking ||
+          task.isDownloading ||
+          _pendingUpdateChecks.containsKey(task.videoId)) {
+        continue;
+      }
+      final request = Object();
+      checks[task.videoId] = request;
+      _pendingUpdateChecks[task.videoId] = request;
+    }
+    for (final MapEntry(key: videoId, value: request) in checks.entries) {
+      HgDownloadTask? currentTask() {
+        if (_pendingUpdateChecks[videoId] != request) return null;
+        final task = taskFor(videoId);
+        return task?.tracking == true ? task : null;
+      }
+
       try {
-        final detail = await _api.video(task.videoId);
+        final before = currentTask();
+        if (before == null || before.isDownloading) continue;
+        final detail = await _api.video(videoId);
+        final current = currentTask();
+        if (current == null || current.isDownloading) continue;
         final count = _episodeCount(detail);
-        final previous = task.lastKnownEpisode;
-        if (count > previous) {
-          final updated = task.copyWith(
-            title: detail.title,
-            cover: detail.cover,
-            tags: detail.tags,
-            totalEpisodes: count,
-            lastKnownEpisode: count,
-            state: task.autoUpdate ? '检查更新' : '有新剧集',
-            updatedAt: DateTime.now().toIso8601String(),
-          );
-          _upsert(updated);
-          await _persist();
-          await onUpdateFound?.call(updated, count - previous);
-          if (task.autoUpdate) {
-            unawaited(startDramaDownload(detail));
-          }
+        final previous = current.lastKnownEpisode;
+        if (count <= previous) continue;
+        final updated = current.copyWith(
+          title: detail.title,
+          cover: detail.cover,
+          tags: detail.tags,
+          totalEpisodes: count,
+          lastKnownEpisode: count,
+          state: '有新剧集',
+          updatedAt: DateTime.now().toIso8601String(),
+        );
+        _upsert(updated);
+        await _persist();
+        if (currentTask() == null) continue;
+        await onUpdateFound?.call(updated, count - previous);
+        if (currentTask()?.autoUpdate == true) {
+          await _startDramaDownload(detail, updateCheck: request);
         }
       } catch (_) {
         // 单部剧更新检查失败不影响其他剧。
+      } finally {
+        if (_pendingUpdateChecks[videoId] == request) {
+          _pendingUpdateChecks.remove(videoId);
+        }
       }
     }
   }
@@ -311,6 +360,7 @@ class HgDownloadManager extends ChangeNotifier {
   Future<void> remove(int videoId) async {
     await restore();
     _pendingResumes.remove(videoId);
+    _pendingUpdateChecks.remove(videoId);
     final removedCover = taskFor(videoId)?.localCover ?? '';
     _tasks.removeWhere((task) => task.videoId == videoId);
     await _deleteDirectory(await _dramaDirectory(videoId));
@@ -321,13 +371,20 @@ class HgDownloadManager extends ChangeNotifier {
 
   Future<void> clear() async {
     await restore();
-    _pendingResumes.clear();
-    final dir = await _downloadRoot();
-    if (await dir.exists()) await dir.delete(recursive: true);
-    await _deleteDirectory(await _coverRoot());
-    _tasks.clear();
-    await _persist();
-    notifyListeners();
+    if (_clearing) return;
+    _clearing = true;
+    try {
+      _pendingResumes.clear();
+      _pendingUpdateChecks.clear();
+      final dir = await _downloadRoot();
+      if (await dir.exists()) await dir.delete(recursive: true);
+      await _deleteDirectory(await _coverRoot());
+      _tasks.clear();
+      await _persist();
+      notifyListeners();
+    } finally {
+      _clearing = false;
+    }
   }
 
   Future<void> _downloadAll(HgVideoDetail detail) async {
