@@ -725,9 +725,16 @@ class HgErrorState extends StatelessWidget {
 enum HgLoadingVariant { grid, list }
 
 class HgLoading extends StatefulWidget {
-  const HgLoading({super.key, this.variant = HgLoadingVariant.grid});
+  const HgLoading({
+    super.key,
+    this.variant = HgLoadingVariant.grid,
+    this.gridDelegate,
+    this.gridHorizontalInset,
+  });
 
   final HgLoadingVariant variant;
+  final SliverGridDelegate? gridDelegate;
+  final double? gridHorizontalInset;
 
   @override
   State<HgLoading> createState() => _HgLoadingState();
@@ -884,14 +891,11 @@ class _HgLoadingState extends State<HgLoading>
               );
             }
             final columns = width >= 1000 ? 4 : 2;
+            final gridInset =
+                widget.gridHorizontalInset ?? (compact ? 16.0 : 24.0);
             return SingleChildScrollView(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  compact ? 16 : 24,
-                  16,
-                  compact ? 16 : 24,
-                  30,
-                ),
+                padding: EdgeInsets.fromLTRB(gridInset, 16, gridInset, 30),
                 child: Column(
                   children: [
                     Row(
@@ -917,13 +921,17 @@ class _HgLoadingState extends State<HgLoading>
                     GridView.builder(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: columns,
-                        crossAxisSpacing: compact ? 11 : 15,
-                        mainAxisSpacing: compact ? 14 : 18,
-                        childAspectRatio: 0.68,
-                      ),
-                      itemCount: columns == 2 ? 4 : 8,
+                      gridDelegate:
+                          widget.gridDelegate ??
+                          SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: columns,
+                            crossAxisSpacing: compact ? 11 : 15,
+                            mainAxisSpacing: compact ? 14 : 18,
+                            childAspectRatio: 0.68,
+                          ),
+                      itemCount: widget.gridDelegate != null
+                          ? 8
+                          : (columns == 2 ? 4 : 8),
                       itemBuilder: (context, index) => _bone(
                         context,
                         progress: progress,

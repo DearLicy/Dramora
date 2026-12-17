@@ -23,6 +23,14 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   static const _historyKey = 'guomu.search.history';
 
+  static const _resultGridInset = 16.0;
+  static const _resultGrid = SliverGridDelegateWithMaxCrossAxisExtent(
+    maxCrossAxisExtent: 240,
+    crossAxisSpacing: 11,
+    mainAxisSpacing: 11,
+    childAspectRatio: 0.62,
+  );
+
   final _controller = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
@@ -430,7 +438,12 @@ class _SearchPageState extends State<SearchPage> {
             const SliverToBoxAdapter(child: SizedBox(height: 80)),
           ],
           if (_loading)
-            const SliverToBoxAdapter(child: HgLoading())
+            const SliverToBoxAdapter(
+              child: HgLoading(
+                gridDelegate: _resultGrid,
+                gridHorizontalInset: _resultGridInset,
+              ),
+            )
           else if (_error != null && hasSearch)
             SliverToBoxAdapter(
               child: HgErrorState(
@@ -476,14 +489,14 @@ class _SearchPageState extends State<SearchPage> {
               )
             else if (_items.isNotEmpty)
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                padding: const EdgeInsets.fromLTRB(
+                  _resultGridInset,
+                  0,
+                  _resultGridInset,
+                  20,
+                ),
                 sliver: SliverGrid(
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 240,
-                    crossAxisSpacing: 11,
-                    mainAxisSpacing: 11,
-                    childAspectRatio: 0.62,
-                  ),
+                  gridDelegate: _resultGrid,
                   delegate: SliverChildBuilderDelegate((context, index) {
                     final video = _items[index];
                     return HgVideoGridCard(

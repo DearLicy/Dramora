@@ -113,8 +113,15 @@ void main() {
       expect(tester.getSize(screen).height, viewport.height);
 
       await _submit(tester, '宽屏搜索');
+      final loadingGrid = find.byType(GridView);
+      final loadingDelegate = tester.widget<GridView>(loadingGrid).gridDelegate;
+      final loadingWidth = tester.getSize(loadingGrid).width;
+      expect(loadingWidth, expectedWidth - 32);
+
       api.pending.single.complete(_page([1]));
       await tester.pumpAndSettle();
+      final resultGrid = tester.widget<SliverGrid>(find.byType(SliverGrid));
+      expect(resultGrid.gridDelegate, same(loadingDelegate));
       expect(_shown(tester), [1]);
       expect(tester.takeException(), isNull);
     });
