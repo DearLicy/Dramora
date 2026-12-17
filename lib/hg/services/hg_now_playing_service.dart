@@ -15,6 +15,7 @@ abstract final class HgNowPlayingService {
   static Future<void> Function()? _onToggle;
   static HgNowPlayingSeekHandler? _onSeek;
   static final Map<String, String> _artworkPaths = {};
+  static int _publicationRevision = 0;
 
   static bool get _supported {
     return !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
@@ -65,6 +66,7 @@ abstract final class HgNowPlayingService {
     Map<String, String> headers = _empty,
   }) async {
     if (!_supported) return;
+    final revision = ++_publicationRevision;
     try {
       final artworkKey = '$videoId|$cover';
       var artworkPath = _artworkPaths[artworkKey] ?? '';
@@ -73,6 +75,9 @@ abstract final class HgNowPlayingService {
           videoId: videoId,
           cover: cover,
         );
+        // Artwork can take longer than a swipe to another video or an exit.
+        // Only the current publication may update or repopulate system state.
+        if (revision != _publicationRevision) return;
         if (artworkPath.isNotEmpty) _artworkPaths[artworkKey] = artworkPath;
       }
       await _channel.invokeMethod<void>('update', {
@@ -94,6 +99,7 @@ abstract final class HgNowPlayingService {
 
   static Future<void> clear() async {
     if (!_supported) return;
+    _publicationRevision++;
     _onPlay = null;
     _onPause = null;
     _onToggle = null;
