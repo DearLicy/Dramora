@@ -145,13 +145,9 @@ class _CategoryPageState extends State<CategoryPage> {
             ),
             slivers: [
               if (loading && videos.isEmpty)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: HgLoading(),
-                )
+                const SliverToBoxAdapter(child: HgLoading())
               else if (error != null && videos.isEmpty)
                 SliverFillRemaining(
-                  hasScrollBody: false,
                   child: HgErrorState(
                     error: error,
                     onRetry: () => _loadTab(tabIndex, force: true),
@@ -159,7 +155,6 @@ class _CategoryPageState extends State<CategoryPage> {
                 )
               else if (videos.isEmpty)
                 const SliverFillRemaining(
-                  hasScrollBody: false,
                   child: HgEmptyState(
                     icon: Icons.movie_outlined,
                     title: '还没有可播放的短剧',
@@ -204,55 +199,61 @@ class _TheaterTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final onSurface = context.hgOnSurface;
-    return Row(
-      children: List.generate(tabs.length, (itemIndex) {
-        final selected = itemIndex == index;
-        return Expanded(
-          child: Semantics(
-            selected: selected,
-            button: true,
-            label: tabs[itemIndex],
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onSelected(itemIndex),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AnimatedDefaultTextStyle(
-                      duration: const Duration(milliseconds: 240),
-                      curve: Curves.easeOutCubic,
-                      style: TextStyle(
-                        color: selected
-                            ? onSurface
-                            : onSurface.withValues(alpha: 0.35),
-                        fontSize: selected ? 18 : 15,
-                        fontWeight: selected
-                            ? FontWeight.w800
-                            : FontWeight.w600,
-                        letterSpacing: selected ? -0.35 : -0.1,
-                      ),
-                      child: Text(tabs[itemIndex]),
+    return Material(
+      type: MaterialType.transparency,
+      child: Row(
+        children: List.generate(tabs.length, (itemIndex) {
+          final selected = itemIndex == index;
+          return Expanded(
+            child: MergeSemantics(
+              child: Semantics(
+                selected: selected,
+                button: true,
+                child: InkWell(
+                  onTap: () => onSelected(itemIndex),
+                  borderRadius: BorderRadius.circular(12),
+                  splashFactory: NoSplash.splashFactory,
+                  focusColor: onSurface.withValues(alpha: 0.16),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
+                          style: TextStyle(
+                            color: selected
+                                ? onSurface
+                                : onSurface.withValues(alpha: 0.35),
+                            fontSize: selected ? 18 : 15,
+                            fontWeight: selected
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                            letterSpacing: selected ? -0.35 : -0.1,
+                          ),
+                          child: Text(tabs[itemIndex]),
+                        ),
+                        const SizedBox(height: 7),
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
+                          width: selected ? 22 : 0,
+                          height: 3,
+                          decoration: BoxDecoration(
+                            color: onSurface,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 7),
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 240),
-                      curve: Curves.easeOutCubic,
-                      width: selected ? 22 : 0,
-                      height: 3,
-                      decoration: BoxDecoration(
-                        color: onSurface,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-        );
-      }),
+          );
+        }),
+      ),
     );
   }
 }
