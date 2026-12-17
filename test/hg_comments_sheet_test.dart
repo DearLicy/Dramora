@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
@@ -34,7 +37,108 @@ class _CommentsApi extends HgApi {
   );
 }
 
+class _DelayedCommentsApi extends _CommentsApi {
+  final sent = <String>[];
+  final responses = <Completer<void>>[];
+
+  @override
+  Future<void> sendComment(
+    int videoId,
+    int episode,
+    String text, {
+    int? replyId,
+  }) {
+    sent.add(text);
+    final response = Completer<void>();
+    responses.add(response);
+    return response.future;
+  }
+}
+
+Future<void> _showSignedInComposer(
+  WidgetTester tester,
+  _DelayedCommentsApi api,
+) async {
+  const user = HgUser(id: 33, username: 'reader', nickname: '测试用户');
+  SharedPreferences.setMockInitialValues({
+    'guomu.hg.token': 'test-token',
+    'guomu.hg.user': jsonEncode(user.toJson()),
+  });
+  final prefs = await SharedPreferences.getInstance();
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: [
+        Provider<HgApi>.value(value: api),
+        ChangeNotifierProvider(create: (_) => AuthController(api, prefs)),
+      ],
+      child: MaterialApp(
+        theme: buildHgTheme(Brightness.light),
+        home: const Scaffold(
+          body: CommentsSheet(
+            videoId: 1,
+            episode: 1,
+            title: '界面回归短剧',
+            totalComments: 1,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets('a sent comment does not clear the next draft or its focus', (
+    tester,
+  ) async {
+    final api = _DelayedCommentsApi();
+    await _showSignedInComposer(tester, api);
+    final editor = find.byType(TextField);
+    final send = find.byKey(const ValueKey('hg-comment-send'));
+    await tester.enterText(editor, ' 第一条评论 ');
+    await tester.tap(send);
+    await tester.pump();
+
+    await tester.enterText(editor, '下一条还在写');
+    await tester.tap(send);
+    await tester.pump();
+    expect(api.sent, ['第一条评论']);
+    api.responses.single.complete();
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(editor);
+    expect(field.controller!.text, '下一条还在写');
+    expect(field.focusNode!.hasFocus, isTrue);
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pump();
+    expect(api.sent, ['第一条评论', '下一条还在写']);
+    api.responses.last.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(editor).controller!.text, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a failed send preserves its draft for retry', (tester) async {
+    final api = _DelayedCommentsApi();
+    await _showSignedInComposer(tester, api);
+    final editor = find.byType(TextField);
+    final send = find.byKey(const ValueKey('hg-comment-send'));
+    await tester.enterText(editor, '保留的草稿');
+    await tester.tap(send);
+    await tester.pump();
+    api.responses.single.completeError(Exception('发送暂时失败'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(editor).controller!.text, '保留的草稿');
+    expect(find.text('发送暂时失败'), findsOneWidget);
+    await tester.showKeyboard(editor);
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pump();
+    expect(api.sent, ['保留的草稿', '保留的草稿']);
+    api.responses.last.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(editor).controller!.text, isEmpty);
+  });
+
   testWidgets('comments sheet keeps rounded composer and actions tappable', (
     tester,
   ) async {

@@ -134,13 +134,14 @@ class _CommentsSheetState extends State<CommentsSheet> {
   }
 
   Future<void> _send() async {
-    final text = _input.text.trim();
+    final draft = _input.text;
+    final text = draft.trim();
     if (text.isEmpty || _sending) return;
+    setState(() => _sending = true);
     try {
       final sent = await runAuthenticated(context, () async {
         if (!mounted) return false;
         HapticFeedback.selectionClick();
-        setState(() => _sending = true);
         await context.read<HgApi>().sendComment(
           widget.videoId,
           widget.episode,
@@ -149,8 +150,11 @@ class _CommentsSheetState extends State<CommentsSheet> {
         return true;
       });
       if (sent != true || !mounted) return;
-      _input.clear();
-      _focus.unfocus();
+      // Keep edits made while the request was in flight.
+      if (_input.text == draft) {
+        _input.clear();
+        _focus.unfocus();
+      }
       await _load(reset: true);
     } catch (error) {
       if (mounted) showHgSnack(context, cleanError(error));
@@ -559,8 +563,13 @@ class _CommentComposer extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               child: HgPressable(
                 key: const ValueKey('hg-comment-send'),
+                enabled: !sending,
                 onTap: enabled ? onSend : onLogin,
-                semanticLabel: enabled ? '发送评论' : '登录后评论',
+                semanticLabel: sending
+                    ? '正在发送评论'
+                    : enabled
+                    ? '发送评论'
+                    : '登录后评论',
                 pressedOpacity: 0.62,
                 child: SizedBox(
                   width: 38,
