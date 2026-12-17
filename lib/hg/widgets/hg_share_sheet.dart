@@ -36,26 +36,41 @@ class _ShareSheet extends StatefulWidget {
 class _ShareSheetState extends State<_ShareSheet> {
   bool _copying = false;
   bool _copied = false;
+  bool _showLink = false;
   bool _sharing = false;
   String? _hint;
 
   Future<void> _copy() async {
-    if (_copying) return;
+    if (_copying || _copied) return;
     setState(() {
       _copying = true;
       _hint = null;
     });
-    await Clipboard.setData(
-      ClipboardData(text: '${widget.title}\n${widget.url}'),
-    );
+    try {
+      await Clipboard.setData(
+        ClipboardData(text: '${widget.title}\n${widget.url}'),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _copying = false;
+          _showLink = true;
+          _hint = '自动复制失败，可重试或手动选择链接';
+        });
+      }
+      return;
+    }
     HapticFeedback.lightImpact();
     if (!mounted) return;
     setState(() {
       _copying = false;
       _copied = true;
+      _showLink = false;
     });
     await Future<void>.delayed(const Duration(milliseconds: 520));
-    if (mounted) Navigator.maybePop(context);
+    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.maybePop(context);
+    }
   }
 
   Future<void> _systemShare() async {
@@ -177,12 +192,23 @@ class _ShareSheetState extends State<_ShareSheet> {
             ),
             if (_hint != null) ...[
               const SizedBox(height: 12),
-              Text(
-                _hint!,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.primary,
-                  fontSize: 11.5,
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _hint!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.primary,
+                    fontSize: 11.5,
+                  ),
                 ),
+              ),
+            ],
+            if (_showLink) ...[
+              const SizedBox(height: 6),
+              SelectableText(
+                widget.url,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: context.hgOnSurface, fontSize: 12),
               ),
             ],
             const SizedBox(height: 18),
