@@ -21,8 +21,18 @@ class _TagsPageState extends State<TagsPage> {
   List<HgTagGroup> _groups = const [];
   List<String> _hotTags = const [];
   int _selectedIndex = 0;
-  bool _loading = true;
-  Object? _error;
+  bool _loading = false;
+  Object? _directoryError;
+  Object? _hotError;
+
+  bool get _hasAnyTags => _groups.isNotEmpty || _hotTags.isNotEmpty;
+
+  String? get _partialWarning => switch ((_directoryError, _hotError)) {
+    (null, null) => null,
+    (null, _) => '热门标签暂时无法更新',
+    (_, null) => '标签分类暂时无法更新',
+    (_, _) => '标签暂时无法更新，已保留上次内容',
+  };
 
   @override
   void initState() {
@@ -31,32 +41,38 @@ class _TagsPageState extends State<TagsPage> {
   }
 
   Future<void> _load() async {
+    if (_loading) return;
+    setState(() => _loading = true);
+    final api = context.read<HgApi>();
+    // Each endpoint can fail independently. Keep the other endpoint's
+    // result and any previously loaded content for the failed endpoint.
+    final (directory, hot) = await (
+      _loadSource(api.tagDirectory),
+      _loadSource(api.hotSearchTags),
+    ).wait;
+    if (!mounted) return;
     setState(() {
-      _loading = true;
-      _error = null;
+      _groups = directory.value?.groups ?? _groups;
+      _hotTags = hot.value ?? _hotTags;
+      _directoryError = directory.error;
+      _hotError = hot.error;
+      _loading = false;
+      if (_selectedIndex > _groups.length) {
+        _selectedIndex = _groups.length;
+      }
+      if (_selectedIndex == 0 && _hotTags.isEmpty && _groups.isNotEmpty) {
+        _selectedIndex = 1;
+      }
     });
+  }
+
+  Future<({T? value, Object? error})> _loadSource<T>(
+    Future<T> Function() load,
+  ) async {
     try {
-      final api = context.read<HgApi>();
-      final results = await Future.wait<dynamic>([
-        api.tagDirectory(),
-        api.hotSearchTags(),
-      ]);
-      if (!mounted) return;
-      final groups = (results[0] as HgTagDirectory).groups;
-      final hotTags = results[1] as List<String>;
-      setState(() {
-        _groups = groups;
-        _hotTags = hotTags;
-        if (hotTags.isEmpty && groups.isNotEmpty) {
-          _selectedIndex = 1;
-        } else if (_selectedIndex > groups.length) {
-          _selectedIndex = groups.isEmpty ? 0 : groups.length;
-        }
-      });
+      return (value: await load(), error: null);
     } catch (error) {
-      if (mounted) setState(() => _error = error);
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      return (value: null, error: error);
     }
   }
 
@@ -100,7 +116,12 @@ class _TagsPageState extends State<TagsPage> {
               )
               .toList(growable: false)
         : (group?.tags ?? const <HgTag>[]);
-    final tabItems = <String>['热门', ..._groups.map((item) => item.name)];
+    final error = _directoryError ?? _hotError;
+    final warning = _hasAnyTags && !_loading ? _partialWarning : null;
+    final tabItems = [
+      if (_hotError == null || _hotTags.isNotEmpty) (0, '热门'),
+      for (var i = 0; i < _groups.length; i++) (i + 1, _groups[i].name),
+    ];
 
     return Scaffold(
       backgroundColor: context.hgSurfaceLow,
@@ -170,18 +191,36 @@ class _TagsPageState extends State<TagsPage> {
                     itemCount: tabItems.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (context, index) => _TagCategoryTab(
-                      label: tabItems[index],
-                      selected: index == _selectedIndex,
-                      onTap: () => setState(() => _selectedIndex = index),
+                      label: tabItems[index].$2,
+                      selected: tabItems[index].$1 == _selectedIndex,
+                      onTap: () =>
+                          setState(() => _selectedIndex = tabItems[index].$1),
                     ),
                   ),
                 ),
               ),
-            if (_loading && tags.isEmpty)
-              const SliverToBoxAdapter(child: HgLoading())
-            else if (_error != null && tags.isEmpty)
+            if (warning != null)
               SliverToBoxAdapter(
-                child: HgErrorState(error: _error!, onRetry: _load),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          warning,
+                          style: TextStyle(color: context.hgMuted),
+                        ),
+                      ),
+                      TextButton(onPressed: _load, child: const Text('重试')),
+                    ],
+                  ),
+                ),
+              ),
+            if (_loading && !_hasAnyTags)
+              const SliverToBoxAdapter(child: HgLoading())
+            else if (error != null && !_hasAnyTags)
+              SliverToBoxAdapter(
+                child: HgErrorState(error: error, onRetry: _load),
               )
             else ...[
               SliverToBoxAdapter(
