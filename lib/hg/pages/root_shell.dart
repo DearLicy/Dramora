@@ -30,7 +30,6 @@ import 'settings_page.dart';
 import 'login_sheet.dart';
 import '../widgets/hg_adaptive_sheet.dart';
 import 'update_sheet.dart';
-import '../widgets/hg_pressable.dart';
 
 class RootShell extends StatefulWidget {
   const RootShell({super.key});
@@ -509,79 +508,86 @@ class HgAppBottomBar extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          height: 60,
-          child: Row(
-            children: List.generate(items.length, (itemIndex) {
-              final selected = itemIndex == index;
-              final item = items[itemIndex];
-              return Expanded(
-                child: Semantics(
-                  selected: selected,
-                  button: true,
-                  label: item.$3,
-                  child: HgPressable(
-                    key: ValueKey('hg-nav-item-$itemIndex'),
-                    onTap: () => onSelected(itemIndex),
-                    button: false,
-                    pressedOpacity: 0.72,
-                    child: Center(
-                      child: AnimatedContainer(
-                        key: ValueKey('hg-nav-surface-$itemIndex'),
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 5),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? HgColors.orange.withValues(
-                                  alpha: dark ? 0.16 : 0.1,
-                                )
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(16),
+        child: Material(
+          type: MaterialType.transparency,
+          child: SizedBox(
+            height: 60,
+            child: Row(
+              children: List.generate(items.length, (itemIndex) {
+                final selected = itemIndex == index;
+                final item = items[itemIndex];
+                return Expanded(
+                  child: MergeSemantics(
+                    child: Semantics(
+                      selected: selected,
+                      button: true,
+                      child: InkWell(
+                        key: ValueKey('hg-nav-item-$itemIndex'),
+                        onTap: () => onSelected(itemIndex),
+                        borderRadius: BorderRadius.circular(16),
+                        splashFactory: NoSplash.splashFactory,
+                        focusColor: HgColors.orange.withValues(
+                          alpha: dark ? 0.30 : 0.22,
                         ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 180),
-                              switchInCurve: Curves.easeOutCubic,
-                              transitionBuilder: (child, animation) =>
-                                  FadeTransition(
-                                    opacity: animation,
-                                    child: child,
+                        child: Center(
+                          child: AnimatedContainer(
+                            key: ValueKey('hg-nav-surface-$itemIndex'),
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            padding: const EdgeInsets.fromLTRB(10, 4, 10, 5),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? HgColors.orange.withValues(
+                                      alpha: dark ? 0.16 : 0.1,
+                                    )
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 180),
+                                  switchInCurve: Curves.easeOutCubic,
+                                  transitionBuilder: (child, animation) =>
+                                      FadeTransition(
+                                        opacity: animation,
+                                        child: child,
+                                      ),
+                                  child: Icon(
+                                    selected ? item.$2 : item.$1,
+                                    key: ValueKey<bool>(selected),
+                                    size: 22,
+                                    color: selected ? HgColors.orange : muted,
                                   ),
-                              child: Icon(
-                                selected ? item.$2 : item.$1,
-                                key: ValueKey<bool>(selected),
-                                size: 22,
-                                color: selected ? HgColors.orange : muted,
-                              ),
+                                ),
+                                const SizedBox(height: 3),
+                                AnimatedDefaultTextStyle(
+                                  duration: const Duration(milliseconds: 180),
+                                  curve: Curves.easeOutCubic,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    height: 1,
+                                    fontWeight: selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: selected
+                                        ? theme.colorScheme.onSurface
+                                        : muted,
+                                  ),
+                                  child: Text(item.$3),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 3),
-                            AnimatedDefaultTextStyle(
-                              duration: const Duration(milliseconds: 180),
-                              curve: Curves.easeOutCubic,
-                              style: TextStyle(
-                                fontSize: 10,
-                                height: 1,
-                                fontWeight: selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: selected
-                                    ? theme.colorScheme.onSurface
-                                    : muted,
-                              ),
-                              child: Text(item.$3),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              );
-            }),
+                );
+              }),
+            ),
           ),
         ),
       ),

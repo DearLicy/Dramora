@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/pages/root_shell.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
@@ -26,6 +28,53 @@ Widget _host({required int index, required ValueChanged<int> onSelected}) {
 }
 
 void main() {
+  testWidgets('Tab and Enter reach the primary navigation destinations', (
+    tester,
+  ) async {
+    final selections = <int>[];
+    await tester.pumpWidget(_host(index: 0, onSelected: selections.add));
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(selections, [1]);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(selections, [1, 2]);
+  });
+
+  testWidgets('screen readers get one tab name and its selection state', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      final selections = <int>[];
+      await tester.pumpWidget(_host(index: 0, onSelected: selections.add));
+      await tester.pumpAndSettle();
+
+      final home = find.bySemanticsLabel(RegExp('^首页\$'));
+      final theater = find.bySemanticsLabel(RegExp('^剧场\$'));
+      expect(home, findsOneWidget);
+      expect(theater, findsOneWidget);
+      final homeData = tester.getSemantics(home).getSemanticsData();
+      final theaterData = tester.getSemantics(theater).getSemanticsData();
+      expect(homeData.flagsCollection.isSelected, isTrue);
+      expect(theaterData.flagsCollection.isSelected, isFalse);
+      expect(theaterData.flagsCollection.isButton, isTrue);
+      expect(theaterData.flagsCollection.isFocusable, isTrue);
+      expect(theaterData.hasAction(SemanticsAction.tap), isTrue);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('bottom navigation highlight wraps both icon and label', (
     tester,
   ) async {
