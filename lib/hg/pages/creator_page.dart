@@ -32,6 +32,8 @@ class _CreatorPageState extends State<CreatorPage> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _following = false;
+  bool _followPending = false;
+  int _followRevision = 0;
   Object? _error;
 
   @override
@@ -56,6 +58,7 @@ class _CreatorPageState extends State<CreatorPage> {
   }
 
   Future<void> _load() async {
+    final followRevision = _followRevision;
     setState(() {
       _loading = true;
       _error = null;
@@ -71,7 +74,10 @@ class _CreatorPageState extends State<CreatorPage> {
       final page = results[1] as HgPage<HgVideoCard>;
       setState(() {
         _user = user;
-        _following = user.isFollowing;
+        // A profile read started before a confirmed follow may be stale.
+        if (followRevision == _followRevision) {
+          _following = user.isFollowing;
+        }
         _videos = page.items;
         _page = page.pagination.page;
         _pages = page.pagination.pages;
@@ -111,7 +117,9 @@ class _CreatorPageState extends State<CreatorPage> {
   }
 
   Future<void> _toggleFollow() async {
+    if (_followPending) return;
     final next = !_following;
+    setState(() => _followPending = true);
     var hapticSent = false;
     try {
       final updated = await runAuthenticated(context, () async {
@@ -120,15 +128,19 @@ class _CreatorPageState extends State<CreatorPage> {
           HapticFeedback.lightImpact();
           hapticSent = true;
         }
-        setState(() => _following = next);
         await context.read<HgApi>().follow(widget.userId, next);
         return true;
       });
-      if (updated != true && mounted) setState(() => _following = !next);
+      if (updated == true && mounted) {
+        setState(() {
+          _following = next;
+          _followRevision++;
+        });
+      }
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _following = !next);
-      showHgSnack(context, cleanError(error));
+      if (mounted) showHgSnack(context, cleanError(error));
+    } finally {
+      if (mounted) setState(() => _followPending = false);
     }
   }
 
@@ -244,7 +256,7 @@ class _CreatorPageState extends State<CreatorPage> {
                           ),
                           if (!isSelf)
                             FilledButton(
-                              onPressed: _toggleFollow,
+                              onPressed: _followPending ? null : _toggleFollow,
                               style: FilledButton.styleFrom(
                                 minimumSize: const Size(0, 36),
                                 padding: const EdgeInsets.symmetric(
@@ -261,7 +273,11 @@ class _CreatorPageState extends State<CreatorPage> {
                                 ),
                               ),
                               child: Text(
-                                _following ? '已关注' : '关注',
+                                _followPending
+                                    ? '处理中'
+                                    : _following
+                                    ? '已关注'
+                                    : '关注',
                                 style: const TextStyle(fontSize: 12),
                               ),
                             ),
