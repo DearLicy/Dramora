@@ -71,6 +71,13 @@ void main() {
     expect(find.byKey(const ValueKey('hg-detail-follow')), findsOneWidget);
     expect(find.byKey(const ValueKey('hg-detail-play')), findsOneWidget);
     expect(find.text('立即播放 · 第 1 集'), findsOneWidget);
+    expect(find.bySemanticsLabel('返回'), findsOneWidget);
+    final more = find.bySemanticsLabel('更多操作');
+    expect(more, findsOneWidget);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(find.text('分享短剧'), findsOneWidget);
+    expect(find.text('刷新详情'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

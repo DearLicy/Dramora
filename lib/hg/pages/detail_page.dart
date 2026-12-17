@@ -406,6 +406,7 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
                     onPressed: () => Navigator.maybePop(context),
                     icon: const Icon(
                       Icons.arrow_back_ios_new_rounded,
+                      semanticLabel: '返回',
                       color: Colors.white,
                       size: 19,
                     ),
@@ -423,6 +424,7 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
                       onPressed: _showMoreMenu,
                       icon: const Icon(
                         Icons.more_horiz_rounded,
+                        semanticLabel: '更多操作',
                         color: Colors.white,
                       ),
                     ),
