@@ -21,6 +21,7 @@ import 'category_page.dart';
 import 'announcements_page.dart';
 import 'announcement_sheet.dart';
 import 'detail_page.dart';
+import 'downloads_page.dart';
 import 'home_page.dart';
 import 'posts_page.dart';
 import 'profile_page.dart';
@@ -68,6 +69,7 @@ class _RootShellState extends State<RootShell>
   bool _announcementSheetOpen = false;
   bool _startupChecksRunning = false;
   String? _pendingAnnouncementId;
+  final Set<(int, bool)> _openNotificationDramas = {};
 
   @override
   void initState() {
@@ -249,9 +251,19 @@ class _RootShellState extends State<RootShell>
   }
 
   Future<void> _handleNotificationPayload(String payload) async {
-    if (!payload.startsWith('announcement:') || !mounted) return;
-    final id = payload.substring('announcement:'.length).trim();
+    final separator = payload.indexOf(':');
+    if (!mounted || separator < 1) return;
+    final kind = payload.substring(0, separator);
+    final id = payload.substring(separator + 1).trim();
     if (id.isEmpty) return;
+    if (kind == 'drama' || kind == 'download') {
+      final videoId = int.tryParse(id, radix: 10);
+      if (videoId != null && videoId > 0) {
+        await _openNotificationDrama(videoId, showProgress: kind == 'download');
+      }
+      return;
+    }
+    if (kind != 'announcement') return;
     final controller = context.read<HgAnnouncementController>();
     await controller.bootstrap();
     var announcement = controller.announcementById(id);
@@ -268,6 +280,39 @@ class _RootShellState extends State<RootShell>
     }
     _pendingAnnouncementId = id;
     await _maybeShowAnnouncement(requestedId: id);
+  }
+
+  Future<void> _openNotificationDrama(
+    int videoId, {
+    required bool showProgress,
+  }) async {
+    final downloads = context.read<HgDownloadManager>();
+    // After a cold launch the download index may still be restoring.
+    try {
+      await downloads.restore();
+    } catch (_) {
+      // An unavailable local index should not block opening online details.
+    }
+    if (!mounted) return;
+    final task = downloads.taskFor(videoId);
+    final hasLocalEpisodes = task?.episodes.isNotEmpty == true;
+    final openDownloads = showProgress && task != null && !hasLocalEpisodes;
+    final destination = (videoId, openDownloads);
+    if (!_openNotificationDramas.add(destination)) return;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => openDownloads
+              ? const DownloadsPage()
+              : DramaDetailPage(
+                  videoId: videoId,
+                  downloadTask: hasLocalEpisodes ? task : null,
+                ),
+        ),
+      );
+    } finally {
+      _openNotificationDramas.remove(destination);
+    }
   }
 
   Future<void> _maybeShowReleaseNotes() async {
