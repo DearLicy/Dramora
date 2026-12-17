@@ -20,7 +20,8 @@ validates and builds web without deploying. Neither publishes a GitHub Release.
 5. Run **Build Dramora** on `main` with `publish_release` on, the tested
    full `verified_sha`, the tested `candidate_run` ID, and the closed
    `evidence_issue` number. If `main` changed, repeat verification for the
-   new candidate. This run rechecks CI and promotes the original tested APK
+   new candidate. The workflow checks the live `main` head at the evidence gate
+   and again immediately before publishing. It rechecks CI and promotes the original tested APK
    and IPA from that successful candidate run without rebuilding or resigning
    them. Missing, expired, or checksum-mismatched artifacts fail publication. An existing tag
    or release is never overwritten.

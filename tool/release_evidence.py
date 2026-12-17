@@ -103,6 +103,14 @@ def verify_candidate(run: dict, jobs: dict, expected_sha: str, repo: str) -> Non
             raise ValueError(f"The candidate did not pass {name}")
 
 
+def verify_live_main(ref_output: str, expected_sha: str) -> None:
+    """Require exactly the tested SHA as the current remote main head."""
+    if not SHA.fullmatch(expected_sha):
+        raise ValueError("The expected SHA must be a full Git commit SHA")
+    if ref_output.splitlines() != [f"{expected_sha}\trefs/heads/main"]:
+        raise ValueError("Remote main no longer matches the tested candidate; retest main")
+
+
 def main() -> int:
     try:
         mode, sha = sys.argv[1:3]
@@ -112,6 +120,8 @@ def main() -> int:
                 with open(output, "a", encoding="utf-8") as destination:
                     for platform, digest in hashes.items():
                         print(f"{platform.lower()}_sha256={digest}", file=destination)
+        elif mode == "live-main":
+            verify_live_main(sys.stdin.read(), sha)
         elif mode == "candidate":
             with open(sys.argv[4], encoding="utf-8") as run:
                 with open(sys.argv[5], encoding="utf-8") as jobs:

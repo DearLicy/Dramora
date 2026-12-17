@@ -1,6 +1,6 @@
 import unittest
 
-from tool.release_evidence import CHECKS, verify, verify_candidate
+from tool.release_evidence import CHECKS, verify, verify_candidate, verify_live_main
 
 
 SHA = "a" * 40
@@ -106,3 +106,16 @@ class ReleaseEvidenceTest(unittest.TestCase):
         fixture["body"] = fixture["body"].replace("APK SHA256:", "Missing:")
         with self.assertRaisesRegex(ValueError, "SHA256"):
             verify(fixture, SHA, RUN)
+
+    def test_live_main_accepts_the_exact_reviewed_sha(self):
+        verify_live_main(f"{SHA}\trefs/heads/main\n", SHA)
+
+    def test_live_main_rejects_advance_missing_or_wrong_ref(self):
+        for live in (
+            f"{OTHER}\trefs/heads/main\n",
+            f"{SHA}\trefs/tags/v1.2.3\n",
+            "",
+            f"{SHA}\trefs/heads/main\n{OTHER}\trefs/heads/main\n",
+        ):
+            with self.subTest(live=live), self.assertRaisesRegex(ValueError, "Remote main"):
+                verify_live_main(live, SHA)
