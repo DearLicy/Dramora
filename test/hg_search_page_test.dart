@@ -63,6 +63,7 @@ Future<void> _mount(
   _SearchApi api, {
   bool dark = false,
   Size viewport = const Size(390, 844),
+  TargetPlatform? platform,
 }) async {
   tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1;
@@ -80,7 +81,9 @@ Future<void> _mount(
         ChangeNotifierProvider.value(value: downloads),
       ],
       child: MaterialApp(
-        theme: buildHgTheme(dark ? Brightness.dark : Brightness.light),
+        theme: buildHgTheme(
+          dark ? Brightness.dark : Brightness.light,
+        ).copyWith(platform: platform),
         home: const SearchPage(),
       ),
     ),
@@ -126,6 +129,40 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('desktop search accepts immediate keyboard input on open', (
+    tester,
+  ) async {
+    final api = _SearchApi();
+    await _mount(
+      tester,
+      api,
+      viewport: const Size(1360, 900),
+      platform: TargetPlatform.linux,
+    );
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.focusNode!.hasFocus, isTrue);
+
+    tester.testTextInput.enterText('桌面键盘');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    expect(api.requests, [('桌面键盘', 1)]);
+    api.pending.single.complete(_page([1]));
+    await tester.pumpAndSettle();
+    expect(_shown(tester), [1]);
+  });
+
+  testWidgets('phone search does not open the keyboard without a tap', (
+    tester,
+  ) async {
+    await _mount(tester, _SearchApi(), platform: TargetPlatform.iOS);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.focusNode!.hasFocus, isFalse);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    expect(field.focusNode!.hasFocus, isTrue);
+  });
 
   testWidgets('newer search wins over a late response for a previous query', (
     tester,

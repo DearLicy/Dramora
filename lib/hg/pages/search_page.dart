@@ -276,6 +276,12 @@ class _SearchPageState extends State<SearchPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final hasSearch = _submitted.isNotEmpty && !_editing;
+    final focusOnOpen = switch (theme.platform) {
+      TargetPlatform.linux ||
+      TargetPlatform.macOS ||
+      TargetPlatform.windows => true,
+      _ => false,
+    };
     final screen = Scaffold(
       appBar: AppBar(
         toolbarHeight: 64,
@@ -289,6 +295,7 @@ class _SearchPageState extends State<SearchPage> {
         title: TextField(
           controller: _controller,
           focusNode: _focus,
+          autofocus: focusOnOpen,
           textInputAction: TextInputAction.search,
           onSubmitted: (_) => _search(),
           decoration: InputDecoration(
