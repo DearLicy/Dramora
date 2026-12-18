@@ -1,8 +1,12 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/models/hg_download_models.dart';
+import 'package:guomu/hg/models/hg_models.dart';
 import 'package:guomu/hg/pages/downloads_page.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
 import 'package:guomu/hg/utils/hg_download_manager.dart';
@@ -11,6 +15,47 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeApi extends HgApi {
   _FakeApi() : super(baseUrl: 'https://example.test');
+}
+
+class _ManualUpdateApi extends _FakeApi {
+  final requests = <Completer<HgVideoDetail>>[];
+
+  @override
+  Future<HgVideoDetail> video(int id) {
+    final reply = Completer<HgVideoDetail>();
+    requests.add(reply);
+    return reply.future;
+  }
+}
+
+Future<_ManualUpdateApi> _openManualChecks(
+  WidgetTester tester, {
+  bool includeSecond = false,
+}) async {
+  const tracked = HgDownloadTask(
+    videoId: 11,
+    title: '追更合成短剧',
+    cover: '',
+    state: '追更中',
+    autoUpdate: false,
+    totalEpisodes: 1,
+    lastKnownEpisode: 1,
+  );
+  SharedPreferences.setMockInitialValues({
+    'guomu.downloads.v1': jsonEncode([
+      tracked.toJson(),
+      if (includeSecond)
+        {...tracked.toJson(), 'video_id': 12, 'title': '另一部追更合成短剧'},
+    ]),
+  });
+  final prefs = await SharedPreferences.getInstance();
+  final api = _ManualUpdateApi();
+  final manager = HgDownloadManager(api, prefs);
+  addTearDown(manager.dispose);
+  await manager.restore();
+  await tester.pumpWidget(_host(manager, api));
+  await tester.pumpAndSettle();
+  return api;
 }
 
 class _PreviewDownloads extends HgDownloadManager {
@@ -71,6 +116,81 @@ Widget _host(HgDownloadManager manager, HgApi api) {
 }
 
 void main() {
+  testWidgets('another tap cannot report success while the check is pending', (
+    tester,
+  ) async {
+    final api = await _openManualChecks(tester);
+    final check = find.byWidgetPredicate(
+      (widget) => widget is IconButton && widget.tooltip == '检查追更',
+    );
+    await tester.tap(check);
+    await tester.pump();
+    expect(api.requests, hasLength(1));
+    // Tap again before the first request returns.
+    await tester.tap(check);
+    await tester.pump();
+    expect(api.requests, hasLength(1));
+    expect(find.text('已检查追更'), findsNothing);
+    expect(tester.widget<IconButton>(check).onPressed, isNull);
+
+    api.requests.single.complete(
+      HgVideoDetail.fromJson({'id': 11, 'title': '追更合成短剧', 'episode_count': 1}),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已检查追更'), findsOneWidget);
+    expect(tester.widget<IconButton>(check).onPressed, isNotNull);
+  });
+
+  testWidgets(
+    'a failed drama update check reports failure and stays retryable',
+    (tester) async {
+      final api = await _openManualChecks(tester);
+      final check = find.byTooltip('检查追更');
+      await tester.tap(check);
+      await tester.pump();
+      api.requests.single.completeError(const HgApiException('模拟更新接口离线'));
+      await tester.pumpAndSettle();
+      expect(find.text('已检查追更'), findsNothing);
+      expect(find.text('1 部短剧检查失败，请重试'), findsOneWidget);
+      expect(find.text('追更合成短剧'), findsOneWidget);
+
+      await tester.tap(check);
+      await tester.pump();
+      expect(api.requests, hasLength(2));
+      api.requests.last.complete(
+        HgVideoDetail.fromJson({
+          'id': 11,
+          'title': '追更合成短剧',
+          'episode_count': 1,
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('已检查追更'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('manual update check reports partial failure without aborting', (
+    tester,
+  ) async {
+    final api = await _openManualChecks(tester, includeSecond: true);
+    await tester.tap(find.byTooltip('检查追更'));
+    await tester.pump();
+    api.requests.first.completeError(const HgApiException('模拟第一个接口离线'));
+    await tester.pump();
+    expect(api.requests, hasLength(2));
+    api.requests.last.complete(
+      HgVideoDetail.fromJson({
+        'id': 12,
+        'title': '另一部追更合成短剧',
+        'episode_count': 1,
+      }),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已检查 1 部，1 部短剧检查失败，请重试'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'active download shows current bytes, speed and smooth progress',
     (tester) async {

@@ -238,8 +238,14 @@ class HgDownloadManager extends ChangeNotifier {
   }
 
   Future<void> checkForUpdates() async {
+    await checkForUpdatesWithResult();
+  }
+
+  Future<({int checked, int failed})> checkForUpdatesWithResult() async {
     await restore();
-    if (_clearing) return;
+    if (_clearing) return (checked: 0, failed: 0);
+    var checked = 0;
+    var failed = 0;
     // Reserve each current task before awaiting. Deletion or clear-all
     // invalidates the reservation, even if the same drama is added again.
     final checks = <int, Object>{};
@@ -268,7 +274,10 @@ class HgDownloadManager extends ChangeNotifier {
         if (current == null || current.isDownloading) continue;
         final count = _episodeCount(detail);
         final previous = current.lastKnownEpisode;
-        if (count <= previous) continue;
+        if (count <= previous) {
+          checked++;
+          continue;
+        }
         final updated = current.copyWith(
           title: detail.title,
           cover: detail.cover,
@@ -285,14 +294,17 @@ class HgDownloadManager extends ChangeNotifier {
         if (currentTask()?.autoUpdate == true) {
           await _startDramaDownload(detail, updateCheck: request);
         }
+        checked++;
       } catch (_) {
-        // 单部剧更新检查失败不影响其他剧。
+        // 单部剧更新检查失败不影响其他剧，但手动检查应显示失败。
+        if (currentTask() != null) failed++;
       } finally {
         if (_pendingUpdateChecks[videoId] == request) {
           _pendingUpdateChecks.remove(videoId);
         }
       }
     }
+    return (checked: checked, failed: failed);
   }
 
   Future<String?> localPlaylist(int videoId, int episode) async {

@@ -30,6 +30,8 @@ class HgDownloadManager extends ChangeNotifier {
   Future<void> setAutoUpdate(int videoId, bool value) async {}
   Future<void> toggleTracking(int videoId, bool value) async {}
   Future<void> checkForUpdates() async {}
+  Future<({int checked, int failed})> checkForUpdatesWithResult() async =>
+      (checked: 0, failed: 0);
   Future<String?> localPlaylist(int videoId, int episode) async => null;
   Future<int> sizeBytes() async => 0;
   Future<void> remove(int videoId) async {}

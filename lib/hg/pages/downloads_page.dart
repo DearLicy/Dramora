@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:provider/provider.dart';
@@ -13,8 +14,38 @@ import '../widgets/secure_cover.dart';
 import 'detail_page.dart';
 import '../widgets/hg_pressable.dart';
 
-class DownloadsPage extends StatelessWidget {
+class DownloadsPage extends StatefulWidget {
   const DownloadsPage({super.key});
+
+  @override
+  State<DownloadsPage> createState() => _DownloadsPageState();
+}
+
+class _DownloadsPageState extends State<DownloadsPage> {
+  bool _checkingUpdates = false;
+
+  Future<void> _checkUpdates() async {
+    if (_checkingUpdates) return;
+    setState(() => _checkingUpdates = true);
+    try {
+      final result = await context
+          .read<HgDownloadManager>()
+          .checkForUpdatesWithResult();
+      if (!mounted) return;
+      final message = switch (result) {
+        (:final checked, :final failed) when checked > 0 && failed > 0 =>
+          '已检查 $checked 部，$failed 部短剧检查失败，请重试',
+        (:final failed, checked: 0) when failed > 0 => '$failed 部短剧检查失败，请重试',
+        (checked: 0, failed: 0) => '暂无可检查的短剧',
+        _ => '已检查追更',
+      };
+      showHgSnack(context, message);
+    } catch (_) {
+      if (mounted) showHgSnack(context, '检查追更暂不可用，请重试');
+    } finally {
+      if (mounted) setState(() => _checkingUpdates = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,14 +65,21 @@ class DownloadsPage extends StatelessWidget {
         appBar: AppBar(
           title: const Text('我的下载'),
           actions: [
-            IconButton(
-              tooltip: '检查追更',
-              onPressed: () async {
-                await context.read<HgDownloadManager>().checkForUpdates();
-                if (context.mounted) showHgSnack(context, '已检查追更');
-              },
-              icon: const Icon(Icons.sync_rounded),
-            ),
+            if (!kIsWeb)
+              IconButton(
+                tooltip: '检查追更',
+                onPressed: _checkingUpdates ? null : _checkUpdates,
+                icon: _checkingUpdates
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          semanticsLabel: '正在检查追更',
+                        ),
+                      )
+                    : const Icon(Icons.sync_rounded),
+              ),
             if (tasks.isNotEmpty)
               TextButton(
                 onPressed: () async {
