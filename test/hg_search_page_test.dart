@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,7 +63,7 @@ class _SearchApi extends HgApi {
 
 Future<void> _mount(
   WidgetTester tester,
-  _SearchApi api, {
+  HgApi api, {
   bool dark = false,
   Size viewport = const Size(390, 844),
   TargetPlatform? platform,
@@ -102,7 +105,185 @@ List<int> _shown(WidgetTester tester) => tester
     .map((card) => card.video.id)
     .toList();
 
+typedef _DioReply = ({int status, Map<String, dynamic> body});
+
+_DioReply _success(Map<String, dynamic> data) =>
+    (status: 200, body: {'status': 1, 'data': data});
+
+const _unavailable = (status: 503, body: {'status': 0});
+
+HgApi _realApi(
+  FutureOr<_DioReply> Function(Uri uri) respond, {
+  SharedPreferences? preferences,
+}) {
+  final dio = Dio();
+  addTearDown(() => dio.close(force: true));
+  dio.interceptors.add(
+    InterceptorsWrapper(
+      onRequest: (options, handler) async {
+        final reply = await respond(options.uri);
+        handler.resolve(
+          Response<dynamic>(
+            requestOptions: options,
+            statusCode: reply.status,
+            data: reply.body,
+          ),
+        );
+      },
+    ),
+  );
+  return HgApi(
+    baseUrl: 'https://example.test',
+    dio: dio,
+    preferences: preferences,
+  );
+}
+
 void main() {
+  for (final tagsAvailable in [true, false]) {
+    testWidgets(
+      'search remains usable when discovery fails (tags: $tagsAvailable)',
+      (tester) async {
+        final requests = <Uri>[];
+        final api = _realApi((uri) {
+          requests.add(uri);
+          return switch (uri.path) {
+            '/api/search/tags/hot' when tagsAvailable => _success({
+              'items': [
+                {'name': '合成热门题材'},
+              ],
+            }),
+            '/api/search' => _success({
+              'items': [
+                {'id': 402, 'title': '合成手动搜索结果'},
+              ],
+              'pagination': {'page': 1, 'pages': 1, 'total': 1},
+            }),
+            _ => _unavailable,
+          };
+        });
+        await _mount(tester, api);
+        await tester.pumpAndSettle();
+
+        expect(
+          requests.map((uri) => uri.path),
+          unorderedEquals([
+            '/api/search/hot',
+            '/api/search/tags/hot',
+            '/api/home/recommends',
+          ]),
+        );
+        expect(find.byType(HgLoading), findsNothing);
+        expect(
+          find.text('合成热门题材'),
+          tagsAvailable ? findsOneWidget : findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+
+        await _submit(tester, '合成查询');
+        await tester.pumpAndSettle();
+        expect(requests.last.queryParameters['q'], '合成查询');
+        expect(_shown(tester), [402]);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  test('failed cached reads share a request and can retry cleanly', () async {
+    var calls = 0;
+    final started = Completer<void>();
+    final respond = Completer<void>();
+    final api = _realApi((uri) async {
+      expect(uri.path, '/api/search/hot');
+      calls++;
+      if (calls > 1) {
+        return _success({
+          'items': [
+            {'word': '合成恢复热搜'},
+          ],
+        });
+      }
+      started.complete();
+      await respond.future;
+      return _unavailable;
+    });
+
+    final expectedFailure = throwsA(
+      isA<HgApiException>().having((err) => err.statusCode, 'status', 503),
+    );
+    final failures = Future.wait([
+      expectLater(api.hotSearchWords(), expectedFailure),
+      expectLater(api.hotSearchWords(), expectedFailure),
+    ]);
+    await started.future;
+    respond.complete();
+    await failures;
+    expect(calls, 1);
+
+    expect(await api.hotSearchWords(), ['合成恢复热搜']);
+    expect(await api.hotSearchWords(), ['合成恢复热搜']);
+    expect(calls, 2);
+  });
+
+  test('failed background refresh keeps stale cached search words', () async {
+    const cacheKey = 'guomu.content.cache.v2.search:hot:words';
+    SharedPreferences.setMockInitialValues({
+      cacheKey: jsonEncode({
+        'expires_at': 1,
+        'data': {
+          'items': [
+            {'word': '合成离线热搜'},
+          ],
+        },
+      }),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    var calls = 0;
+    final started = Completer<void>();
+    final fail = Completer<void>();
+    final retryStarted = Completer<void>();
+    final recover = Completer<void>();
+    final api = _realApi((uri) async {
+      expect(uri.path, '/api/search/hot');
+      calls++;
+      if (calls == 1) {
+        started.complete();
+        await fail.future;
+        return _unavailable;
+      }
+      retryStarted.complete();
+      await recover.future;
+      return _success({
+        'items': [
+          {'word': '合成恢复热搜'},
+        ],
+      });
+    }, preferences: prefs);
+
+    expect(await api.hotSearchWords(), ['合成离线热搜']);
+    await started.future;
+    fail.complete();
+
+    // Wait for Dio's queued response and the failed refresh to settle, while
+    // reads continue to serve stale data and at most one retry can start.
+    for (var i = 0; i < 16 && !retryStarted.isCompleted; i++) {
+      await Future<void>.delayed(Duration.zero);
+      expect(await api.hotSearchWords(), ['合成离线热搜']);
+    }
+    expect(retryStarted.isCompleted, isTrue);
+    expect(prefs.getString(cacheKey), contains('合成离线热搜'));
+    recover.complete();
+    for (
+      var i = 0;
+      i < 16 && !prefs.getString(cacheKey)!.contains('合成恢复热搜');
+      i++
+    ) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(await api.hotSearchWords(), ['合成恢复热搜']);
+    expect(calls, 2);
+  });
+
   for (final viewport in [const Size(390, 844), const Size(1360, 900)]) {
     testWidgets('search stays centered and readable at ${viewport.width}px', (
       tester,

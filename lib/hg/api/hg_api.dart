@@ -369,17 +369,24 @@ class HgApi {
   ) {
     final active = _rawRefreshing[key];
     if (active != null) return active;
-    final future = () async {
-      final data = asMap(await load());
-      _rawCache[key] = _CacheEntry(
-        Future<Map<String, dynamic>>.value(data),
-        DateTime.now().add(ttl),
-      );
-      await _persistentCache?.write(key, data, ttl);
-      return data;
-    }();
+    late final Future<Map<String, dynamic>> future;
+    future =
+        () async {
+          final data = asMap(await load());
+          _rawCache[key] = _CacheEntry(
+            Future<Map<String, dynamic>>.value(data),
+            DateTime.now().add(ttl),
+          );
+          await _persistentCache?.write(key, data, ttl);
+          return data;
+        }().whenComplete(() {
+          // Share the cleanup future itself so a failed refresh reaches only its
+          // callers, not a second future that nobody handles.
+          if (identical(_rawRefreshing[key], future)) {
+            _rawRefreshing.remove(key);
+          }
+        });
     _rawRefreshing[key] = future;
-    future.whenComplete(() => _rawRefreshing.remove(key));
     return future;
   }
 
