@@ -44,6 +44,9 @@ class AuthController extends ChangeNotifier with WidgetsBindingObserver {
   String? _token;
   HgUser? _user;
   Set<int> _favoriteIds = {};
+  int _favoritesRevision = 0;
+
+  int get favoritesRevision => _favoritesRevision;
   Set<String> _likedEpisodes = {};
 
   bool get isLoggedIn => _token != null && _token!.isNotEmpty;
@@ -166,6 +169,7 @@ class AuthController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> toggleFavorite(int videoId) async {
     _ensureLoggedIn();
+    final session = _token;
     final wasFavorite = isFavorite(videoId);
     final next = !wasFavorite;
     if (next) {
@@ -176,23 +180,23 @@ class AuthController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     try {
       await _api.collect(videoId, next);
+      if (_token != session) return;
       await _persistUser();
-    } on HgLoginRequiredException {
-      if (wasFavorite) {
-        _favoriteIds.add(videoId);
-      } else {
-        _favoriteIds.remove(videoId);
-      }
-      notifyListeners();
-      rethrow;
     } catch (_) {
-      if (wasFavorite) {
-        _favoriteIds.add(videoId);
-      } else {
-        _favoriteIds.remove(videoId);
+      if (_token == session) {
+        if (wasFavorite) {
+          _favoriteIds.add(videoId);
+        } else {
+          _favoriteIds.remove(videoId);
+        }
+        if (hasListeners) notifyListeners();
       }
-      notifyListeners();
       rethrow;
+    }
+    if (_token == session) {
+      // Library caches refresh only after a confirmed write, not optimistically.
+      _favoritesRevision++;
+      if (hasListeners) notifyListeners();
     }
   }
 

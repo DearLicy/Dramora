@@ -7,6 +7,7 @@ import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/app_metadata.dart';
 import 'package:guomu/hg/auth/app_controllers.dart';
 import 'package:guomu/hg/models/hg_models.dart';
+import 'package:guomu/hg/pages/detail_page.dart';
 import 'package:guomu/hg/pages/edit_profile_sheet.dart';
 import 'package:guomu/hg/pages/profile_page.dart';
 import 'package:guomu/hg/pages/root_shell.dart';
@@ -15,6 +16,7 @@ import 'package:guomu/hg/theme/hg_theme.dart';
 import 'package:guomu/hg/utils/hg_download_manager.dart';
 import 'package:guomu/hg/utils/hg_format.dart';
 import 'package:guomu/hg/utils/hg_local_history.dart';
+import 'package:guomu/hg/widgets/hg_components.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -130,11 +132,20 @@ class _HistoryShellDownloads extends HgDownloadManager {
   Future<void> checkForUpdates() async {}
 }
 
-Future<void> _mountHistoryShell(WidgetTester tester) async {
+Future<void> _mountHistoryShell(
+  WidgetTester tester, {
+  _HistoryShellApi? apiOverride,
+  Set<int> favorites = const {},
+}) async {
   const emptyFeed =
       '{"schema_version":1,"updated_at":"2020-01-01T00:00:00Z","announcements":[]}';
   final now = DateTime.now().toIso8601String();
-  const user = HgUser(id: 42, username: 'synthetic', nickname: '合成测试账户');
+  final user = HgUser(
+    id: 42,
+    username: 'synthetic',
+    nickname: '合成测试账户',
+    favoriteVideoIds: favorites,
+  );
   SharedPreferences.setMockInitialValues({
     'guomu.hg.token': 'synthetic-profile-history',
     'guomu.hg.user': jsonEncode(user.toJson()),
@@ -146,7 +157,7 @@ Future<void> _mountHistoryShell(WidgetTester tester) async {
   });
   HgLocalHistory.resetQueueForTesting();
   final prefs = await SharedPreferences.getInstance();
-  final api = _HistoryShellApi();
+  final api = apiOverride ?? _HistoryShellApi();
   await tester.pumpWidget(
     MultiProvider(
       providers: [
@@ -170,6 +181,102 @@ Future<void> _mountHistoryShell(WidgetTester tester) async {
   await tester.pump();
   await tester.pump(const Duration(seconds: 3));
   await tester.pumpAndSettle();
+}
+
+const _collectionCard = HgVideoCard(id: 78, title: '合成收藏短剧', cover: '');
+
+HgPage<HgPlaylistItem> _collectionPage(bool included) => HgPage<HgPlaylistItem>(
+  items: [
+    if (included)
+      const HgPlaylistItem(id: 78, videoId: 78, title: '合成收藏短剧', cover: ''),
+  ],
+  pagination: HgPagination(
+    page: 1,
+    pages: 1,
+    size: 30,
+    total: included ? 1 : 0,
+  ),
+);
+
+class _FavoriteShellApi extends _HistoryShellApi {
+  _FavoriteShellApi({required this.collected});
+
+  bool collected;
+  int reads = 0;
+  final writes = <(int, bool)>[];
+  Completer<void>? nextWrite;
+  Completer<HgPage<HgPlaylistItem>>? nextRead;
+
+  @override
+  Future<HgHomeData> home() async =>
+      const HgHomeData(featured: [_collectionCard]);
+
+  @override
+  Future<HgVideoDetail> video(int id) async => HgVideoDetail.fromJson({
+    'id': _collectionCard.id,
+    'title': _collectionCard.title,
+    'cover': '',
+    'episode_count': 1,
+    'episodes': [
+      {'ep_num': 1},
+    ],
+  });
+
+  @override
+  Future<void> collect(int videoId, bool on) async {
+    writes.add((videoId, on));
+    final pending = nextWrite;
+    nextWrite = null;
+    await pending?.future;
+    collected = on;
+  }
+
+  @override
+  Future<HgPage<HgPlaylistItem>> myCollects({
+    int page = 1,
+    int size = 20,
+  }) async {
+    reads++;
+    final pending = nextRead;
+    nextRead = null;
+    return pending?.future ?? _collectionPage(collected);
+  }
+}
+
+final _collectionsProfile = find.byKey(const ValueKey('hg-nav-item-4'));
+final _collectionsHome = find.byKey(const ValueKey('hg-nav-item-0'));
+final _favoriteInProfile = find.byKey(
+  const ValueKey('hg-profile-library-card-78'),
+);
+
+Future<void> _openFavoriteFromHome(WidgetTester tester) async {
+  final homeCard = find.byWidgetPredicate(
+    (w) => w is HgVideoRailCard && w.video.id == _collectionCard.id,
+  );
+  await tester.ensureVisible(homeCard);
+  await tester.tap(homeCard);
+  await tester.pumpAndSettle();
+  expect(find.byType(DramaDetailPage), findsOneWidget);
+  await tester.tap(find.byKey(const ValueKey('hg-detail-follow')));
+  await tester.pump();
+}
+
+Future<void> _backFromFavoriteDetail(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byType(DramaDetailPage),
+      matching: find.byIcon(Icons.arrow_back_ios_new_rounded),
+    ),
+  );
+  await tester.pumpAndSettle();
+  expect(find.byType(DramaDetailPage), findsNothing);
+}
+
+void _favoriteViewport(WidgetTester tester) {
+  tester.view.physicalSize = const Size(390, 930);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
 }
 
 Future<void> _saveSampleProgress(int episode, int percent) =>
@@ -286,6 +393,121 @@ void main() {
       },
     );
   }
+
+  for (final saved in [false, true]) {
+    testWidgets(
+      'profile collection reflects ${saved ? 'removing' : 'adding'} a favorite from home',
+      (tester) async {
+        _favoriteViewport(tester);
+        final api = _FavoriteShellApi(collected: saved);
+        await _mountHistoryShell(
+          tester,
+          apiOverride: api,
+          favorites: {if (saved) _collectionCard.id},
+        );
+        await tester.tap(_collectionsProfile);
+        await tester.pumpAndSettle();
+        expect(_favoriteInProfile, saved ? findsOneWidget : findsNothing);
+        final before = api.reads;
+
+        await tester.tap(_collectionsHome);
+        await tester.pumpAndSettle();
+        await _openFavoriteFromHome(tester);
+        await tester.pumpAndSettle();
+        expect(api.writes, [(_collectionCard.id, !saved)]);
+        expect(api.collected, !saved);
+        await _backFromFavoriteDetail(tester);
+        expect(api.reads, before);
+
+        await tester.tap(_collectionsProfile);
+        await tester.pumpAndSettle();
+        expect(_favoriteInProfile, saved ? findsNothing : findsOneWidget);
+        expect(api.reads, before + 1);
+
+        await tester.tap(_collectionsHome);
+        await tester.pumpAndSettle();
+        await tester.tap(_collectionsProfile);
+        await tester.pumpAndSettle();
+        expect(api.reads, before + 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('late collection writes and reads respect the visible choice', (
+    tester,
+  ) async {
+    _favoriteViewport(tester);
+    final api = _FavoriteShellApi(collected: false);
+    await _mountHistoryShell(tester, apiOverride: api);
+    await tester.tap(_collectionsProfile);
+    await tester.pumpAndSettle();
+    final before = api.reads;
+    final write = Completer<void>();
+    api.nextWrite = write;
+    await tester.tap(_collectionsHome);
+    await tester.pumpAndSettle();
+    await _openFavoriteFromHome(tester);
+    await _backFromFavoriteDetail(tester);
+    await tester.tap(_collectionsProfile);
+    await tester.pumpAndSettle();
+    expect(api.reads, before);
+    expect(_favoriteInProfile, findsNothing);
+
+    final older = Completer<HgPage<HgPlaylistItem>>();
+    api.nextRead = older;
+    write.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(api.reads, before + 1);
+    expect(api.collected, isTrue);
+
+    await tester.tap(_collectionsHome);
+    await tester.pumpAndSettle();
+    await _openFavoriteFromHome(tester);
+    await _backFromFavoriteDetail(tester);
+    expect(api.collected, isFalse);
+    final newer = Completer<HgPage<HgPlaylistItem>>();
+    api.nextRead = newer;
+    await tester.tap(_collectionsProfile);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(api.reads, before + 2);
+
+    newer.complete(_collectionPage(false));
+    await tester.pumpAndSettle();
+    expect(_favoriteInProfile, findsNothing);
+    older.complete(_collectionPage(true));
+    await tester.pumpAndSettle();
+    expect(_favoriteInProfile, findsNothing);
+    expect(find.text('还没有追剧'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a failed favorite does not invalidate the profile cache', (
+    tester,
+  ) async {
+    _favoriteViewport(tester);
+    final api = _FavoriteShellApi(collected: false);
+    await _mountHistoryShell(tester, apiOverride: api);
+    await tester.tap(_collectionsProfile);
+    await tester.pumpAndSettle();
+    final before = api.reads;
+    final write = Completer<void>();
+    api.nextWrite = write;
+    await tester.tap(_collectionsHome);
+    await tester.pumpAndSettle();
+    await _openFavoriteFromHome(tester);
+    write.completeError(const HgApiException('合成收藏失败'));
+    await tester.pumpAndSettle();
+    expect(find.text('合成收藏失败'), findsOneWidget);
+    await _backFromFavoriteDetail(tester);
+    await tester.tap(_collectionsProfile);
+    await tester.pumpAndSettle();
+    expect(api.reads, before);
+    expect(_favoriteInProfile, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final leaveHistory in [false, true]) {
     testWidgets(

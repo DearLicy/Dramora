@@ -29,6 +29,9 @@ class ProfilePage extends StatefulWidget {
 class _ProfilePageState extends State<ProfilePage> {
   int _tab = 0;
   int _libraryRequest = 0;
+  int _observedFavoritesRevision = 0;
+  int? _cachedCollectionsRevision;
+  ({int request, int revision})? _pendingCollections;
   bool _loading = true;
   Object? _error;
   final Map<int, List<HgPlaylistItem>> _cache = {};
@@ -51,16 +54,26 @@ class _ProfilePageState extends State<ProfilePage> {
     // local history. Refresh just that visible list when the tab reopens.
     if (!oldWidget.active &&
         widget.active &&
-        _tab == 1 &&
         context.read<AuthController>().isLoggedIn) {
-      _load(force: true);
+      if (_tab == 1) {
+        _load(force: true);
+      } else if (_tab == 0) {
+        _load();
+      }
     }
   }
 
   Future<void> _load({bool force = false}) async {
     final tab = _tab;
-    final request = ++_libraryRequest;
     final auth = context.read<AuthController>();
+    final revision = auth.favoritesRevision;
+    final userId = auth.user?.id;
+    if (tab == 0 &&
+        !force &&
+        _pendingCollections == (request: _libraryRequest, revision: revision)) {
+      return;
+    }
+    final request = ++_libraryRequest;
     if (tab != 1 && !auth.isLoggedIn) {
       if (mounted) {
         setState(() {
@@ -70,10 +83,23 @@ class _ProfilePageState extends State<ProfilePage> {
       }
       return;
     }
-    if (!force && _cache.containsKey(tab)) {
+    if (!force &&
+        _cache.containsKey(tab) &&
+        (tab != 0 || _cachedCollectionsRevision == revision)) {
       setState(() => _loading = false);
       return;
     }
+    if (tab == 0) {
+      _pendingCollections = (request: request, revision: revision);
+    }
+    bool isCurrent() =>
+        mounted &&
+        request == _libraryRequest &&
+        (tab != 0 ||
+            (auth.isLoggedIn &&
+                auth.user?.id == userId &&
+                auth.favoritesRevision == revision));
+
     setState(() {
       _loading = true;
       _error = null;
@@ -88,17 +114,19 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
         _ => await api.myLikes(size: 30),
       };
-      if (!mounted || request != _libraryRequest) return;
+      if (!isCurrent()) return;
       final items = tab == 1
           ? page.items
           : await _mergeLocalProgress(page.items);
-      if (!mounted || request != _libraryRequest) return;
-      setState(() => _cache[tab] = items);
+      if (!isCurrent()) return;
+      setState(() {
+        _cache[tab] = items;
+        if (tab == 0) _cachedCollectionsRevision = revision;
+      });
     } catch (error) {
-      if (mounted && request == _libraryRequest) {
-        setState(() => _error = error);
-      }
+      if (isCurrent()) setState(() => _error = error);
     } finally {
+      if (_pendingCollections?.request == request) _pendingCollections = null;
       if (mounted && request == _libraryRequest) {
         setState(() => _loading = false);
       }
@@ -150,7 +178,7 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _selectTab(int index) async {
     final isHistory = index == 1;
     if (_tab == index) {
-      if (isHistory) await _load(force: true);
+      if (isHistory || index == 0) await _load(force: isHistory);
       return;
     }
     setState(() {
@@ -239,13 +267,32 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
+    final favoritesChanged =
+        _observedFavoritesRevision != auth.favoritesRevision;
+    _observedFavoritesRevision = auth.favoritesRevision;
     if (_lastLoggedIn != auth.isLoggedIn) {
       _lastLoggedIn = auth.isLoggedIn;
       _cache.clear();
+      _cachedCollectionsRevision = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _load(force: true);
         _loadUnreadMessages();
+      });
+    } else if (favoritesChanged &&
+        auth.isLoggedIn &&
+        widget.active &&
+        _tab == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        // A write can confirm after the user has already returned to Profile.
+        // Covered profile-owned details refresh through their existing return path.
+        if (!mounted ||
+            !widget.active ||
+            _tab != 0 ||
+            ModalRoute.isCurrentOf(context) == false) {
+          return;
+        }
+        _load();
       });
     }
     final top = MediaQuery.paddingOf(context).top;
