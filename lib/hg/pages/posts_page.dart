@@ -502,6 +502,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
   List<HgPost> _related = const [];
   List<String> _videoUrls = const [];
   bool _loading = true;
+  bool _loadingVideoLinks = false;
+  int _loadRevision = 0;
   Object? _error;
   bool _liked = false;
   bool _collected = false;
@@ -515,42 +517,88 @@ class _PostDetailPageState extends State<PostDetailPage> {
   }
 
   Future<void> _load() async {
+    final revision = ++_loadRevision;
+    final postId = widget.postId;
+    final api = context.read<HgApi>();
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final api = context.read<HgApi>();
-      final detail = await api.post(widget.postId);
-      final adjacent = await api.postAdjacent(widget.postId);
-      final related = await api.postRelated(widget.postId);
-      var videos = [if (detail.videoUrl.isNotEmpty) detail.videoUrl];
-      if (!(kIsWeb && kHgWebPreviewOnly) &&
+      final detail = await api.post(postId);
+      if (!mounted || revision != _loadRevision) return;
+      final videos = [if (detail.videoUrl.isNotEmpty) detail.videoUrl];
+      final fetchVideoLinks =
+          !(kIsWeb && kHgWebPreviewOnly) &&
           (detail.content.contains('post-video-player') ||
               detail.content.contains('<video') ||
-              detail.videoUrl.isNotEmpty)) {
-        try {
-          final playback = await api.postPlayback(widget.postId);
-          videos = {...videos, ...playback.videoUrls}.toList();
-        } catch (_) {
-          // 播放资源失败时正文仍可阅读。
-        }
-      }
-      if (!mounted) return;
+              detail.videoUrl.isNotEmpty);
       setState(() {
         _detail = detail;
-        _adjacent = adjacent;
-        _related = related.items;
+        _loading = false;
+        _adjacent = null;
+        _related = const [];
         _videoUrls = videos;
+        _loadingVideoLinks = fetchVideoLinks;
         _liked = detail.isLiked;
         _collected = detail.isCollected;
         _likeCount = detail.likeCount;
         _collectCount = detail.collectCount;
       });
+
+      unawaited(
+        _loadSupplement(
+          revision,
+          () => api.postAdjacent(postId),
+          (value) => _adjacent = value,
+        ),
+      );
+      unawaited(
+        _loadSupplement(
+          revision,
+          () => api.postRelated(postId),
+          (value) => _related = value.items,
+        ),
+      );
+      if (fetchVideoLinks) {
+        unawaited(
+          _loadSupplement(
+            revision,
+            () async {
+              try {
+                final playback = await api.postPlayback(postId);
+                return {...videos, ...playback.videoUrls}.toList();
+              } catch (_) {
+                return videos;
+              }
+            },
+            (value) {
+              _videoUrls = value;
+              _loadingVideoLinks = false;
+            },
+          ),
+        );
+      }
     } catch (error) {
-      if (mounted) setState(() => _error = error);
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && revision == _loadRevision) {
+        setState(() {
+          _error = error;
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadSupplement<T>(
+    int revision,
+    Future<T> Function() load,
+    void Function(T) apply,
+  ) async {
+    try {
+      final data = await load();
+      if (mounted && revision == _loadRevision) setState(() => apply(data));
+    } catch (_) {
+      // Optional recommendations and navigation must not replace the article.
     }
   }
 
@@ -682,6 +730,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
               adjacent: _adjacent,
               related: _related,
               videoUrls: _videoUrls,
+              loadingVideoLinks: _loadingVideoLinks,
             ),
       bottomNavigationBar: detail == null
           ? null
@@ -706,12 +755,14 @@ class _ArticleBody extends StatelessWidget {
     required this.adjacent,
     required this.related,
     required this.videoUrls,
+    required this.loadingVideoLinks,
   });
 
   final HgPostDetail detail;
   final HgPostAdjacent? adjacent;
   final List<HgPost> related;
   final List<String> videoUrls;
+  final bool loadingVideoLinks;
 
   @override
   Widget build(BuildContext context) {
@@ -841,11 +892,7 @@ class _ArticleBody extends StatelessWidget {
             ),
             _ArticleVideoBlock() => Padding(
               padding: const EdgeInsets.only(top: 3, bottom: 15),
-              child: HgArticleVideo(
-                url: block.index < videoUrls.length
-                    ? videoUrls[block.index]
-                    : '',
-              ),
+              child: _videoSlot(block.index),
             ),
           };
         }),
@@ -883,6 +930,30 @@ class _ArticleBody extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  Widget _videoSlot(int index) {
+    final url = index < videoUrls.length ? videoUrls[index] : '';
+    if (url.isEmpty && loadingVideoLinks) {
+      return const ClipRRect(
+        borderRadius: BorderRadius.all(Radius.circular(10)),
+        child: AspectRatio(
+          aspectRatio: 16 / 9,
+          child: ColoredBox(
+            color: Colors.black,
+            child: Center(
+              child: Text(
+                '正在获取视频地址…',
+                style: TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    // A slot can receive its URL after insertion; recreate its player if the
+    // source changes, without restarting any already available videos.
+    return HgArticleVideo(key: ValueKey(url), url: url);
   }
 
   List<HgPost> _adjacentPosts(HgPostAdjacent? value) {
