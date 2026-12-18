@@ -535,10 +535,13 @@ class PostDetailPage extends StatefulWidget {
   State<PostDetailPage> createState() => _PostDetailPageState();
 }
 
+enum _RelatedPostsState { normal, failed, retrying, emptyAfterRetry }
+
 class _PostDetailPageState extends State<PostDetailPage> {
   HgPostDetail? _detail;
   HgPostAdjacent? _adjacent;
   List<HgPost> _related = const [];
+  _RelatedPostsState _relatedState = _RelatedPostsState.normal;
   List<String> _videoUrls = const [];
   bool _loading = true;
   bool _loadingVideoLinks = false;
@@ -577,6 +580,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
         _loading = false;
         _adjacent = null;
         _related = const [];
+        _relatedState = _RelatedPostsState.normal;
         _videoUrls = videos;
         _loadingVideoLinks = fetchVideoLinks;
         _liked = detail.isLiked;
@@ -592,13 +596,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
           (value) => _adjacent = value,
         ),
       );
-      unawaited(
-        _loadSupplement(
-          revision,
-          () => api.postRelated(postId),
-          (value) => _related = value.items,
-        ),
-      );
+      unawaited(_loadRelated());
       if (fetchVideoLinks) {
         unawaited(
           _loadSupplement(
@@ -638,6 +636,27 @@ class _PostDetailPageState extends State<PostDetailPage> {
       if (mounted && revision == _loadRevision) setState(() => apply(data));
     } catch (_) {
       // Optional recommendations and navigation must not replace the article.
+    }
+  }
+
+  Future<void> _loadRelated({bool retry = false}) async {
+    if (retry) {
+      if (_relatedState != _RelatedPostsState.failed) return;
+      setState(() => _relatedState = _RelatedPostsState.retrying);
+    }
+    final revision = _loadRevision;
+    try {
+      final result = await context.read<HgApi>().postRelated(widget.postId);
+      if (!mounted || revision != _loadRevision) return;
+      setState(() {
+        _related = result.items;
+        _relatedState = retry && _related.isEmpty
+            ? _RelatedPostsState.emptyAfterRetry
+            : _RelatedPostsState.normal;
+      });
+    } catch (_) {
+      if (!mounted || revision != _loadRevision) return;
+      setState(() => _relatedState = _RelatedPostsState.failed);
     }
   }
 
@@ -768,6 +787,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
               detail: detail,
               adjacent: _adjacent,
               related: _related,
+              relatedState: _relatedState,
+              onRetryRelated: () => _loadRelated(retry: true),
               videoUrls: _videoUrls,
               loadingVideoLinks: _loadingVideoLinks,
             ),
@@ -793,6 +814,8 @@ class _ArticleBody extends StatelessWidget {
     required this.detail,
     required this.adjacent,
     required this.related,
+    required this.relatedState,
+    required this.onRetryRelated,
     required this.videoUrls,
     required this.loadingVideoLinks,
   });
@@ -800,6 +823,8 @@ class _ArticleBody extends StatelessWidget {
   final HgPostDetail detail;
   final HgPostAdjacent? adjacent;
   final List<HgPost> related;
+  final _RelatedPostsState relatedState;
+  final VoidCallback onRetryRelated;
   final List<String> videoUrls;
   final bool loadingVideoLinks;
 
@@ -943,7 +968,8 @@ class _ArticleBody extends StatelessWidget {
         const SizedBox(height: 8),
         if (_adjacentPosts(adjacent).isNotEmpty)
           _AdjacentPosts(posts: _adjacentPosts(adjacent)),
-        if (related.isNotEmpty) ...[
+        if (related.isNotEmpty ||
+            relatedState != _RelatedPostsState.normal) ...[
           const SizedBox(height: 20),
           Text(
             '相关阅读',
@@ -954,6 +980,39 @@ class _ArticleBody extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
+          if (relatedState == _RelatedPostsState.failed ||
+              relatedState == _RelatedPostsState.retrying)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Semantics(
+                liveRegion: true,
+                child: TextButton.icon(
+                  onPressed: relatedState == _RelatedPostsState.failed
+                      ? onRetryRelated
+                      : null,
+                  icon: const Icon(Icons.refresh_rounded, size: 17),
+                  label: Text(
+                    relatedState == _RelatedPostsState.retrying
+                        ? '正在重试相关阅读…'
+                        : '相关阅读加载失败，重试',
+                  ),
+                ),
+              ),
+            ),
+          if (relatedState == _RelatedPostsState.emptyAfterRetry)
+            Semantics(
+              liveRegion: true,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    '暂无相关阅读',
+                    style: TextStyle(color: palette.onSurfaceVariant),
+                  ),
+                ),
+              ),
+            ),
           ...related
               .take(6)
               .map(

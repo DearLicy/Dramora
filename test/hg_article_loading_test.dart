@@ -13,39 +13,77 @@ const _post = HgPost(id: 24, title: '合成社区文章', cover: '');
 const _previous = HgPost(id: 23, title: '上一篇合成文章', cover: '');
 const _related = HgPost(id: 25, title: '相关合成文章', cover: '');
 const _paragraph = '正文已经加载，应当立即可读。';
+const _lastParagraph = '这是正文末段，点击重试也不应该跳走。';
+const _feedPage = HgPage(
+  items: [_post],
+  pagination: HgPagination(page: 1, pages: 1, size: 24, total: 1),
+);
+const _emptyPage = HgPage<HgPost>(
+  items: [],
+  pagination: HgPagination(page: 1, pages: 1, size: 12, total: 0),
+);
 const _relatedPage = HgPage(
   items: [_related],
   pagination: HgPagination(page: 1, pages: 1, size: 12, total: 1),
 );
 
 class _ArticleApi extends HgApi {
-  _ArticleApi({this.hasVideo = false}) : super(baseUrl: 'https://example.test');
+  _ArticleApi({this.hasVideo = false, this.longBody = false})
+    : super(baseUrl: 'https://example.test');
 
   final bool hasVideo;
+  final bool longBody;
   final adjacent = Completer<HgPostAdjacent>();
   final related = Completer<HgPage<HgPost>>();
+  final relatedRetry = Completer<HgPage<HgPost>>();
   final playbackResponse = Completer<HgPostPlayback>();
   final calls = <String>[];
 
   @override
+  Future<HgPage<HgPost>> posts({int page = 1, int size = 20}) async =>
+      _feedPage;
+
+  @override
+  Future<HgPage<HgPost>> postsByCategory(
+    String route, {
+    int page = 1,
+    int size = 20,
+  }) async => _emptyPage;
+
+  @override
+  Future<HgPage<HgPost>> postsByTag(
+    String tag, {
+    int page = 1,
+    int size = 20,
+  }) async => _emptyPage;
+
+  @override
   Future<HgPostDetail> post(int id) async {
     calls.add('post:$id');
+    final extra = longBody && id == _post.id
+        ? '<p>用来滚动的合成正文段落。</p>' * 19 + '<p>$_lastParagraph</p>'
+        : '';
     return HgPostDetail(
-      post: _post,
-      content: '<p>$_paragraph</p>${hasVideo ? '<video></video>' : ''}',
+      post: id == _related.id ? _related : _post,
+      content: '<p>$_paragraph</p>$extra${hasVideo ? '<video></video>' : ''}',
     );
   }
 
   @override
   Future<HgPostAdjacent> postAdjacent(int id) {
     calls.add('adjacent:$id');
-    return adjacent.future;
+    return id == _post.id
+        ? adjacent.future
+        : Future.value(const HgPostAdjacent());
   }
 
   @override
   Future<HgPage<HgPost>> postRelated(int id, {int page = 1, int size = 12}) {
     calls.add('related:$id');
-    return related.future;
+    if (id != _post.id) return Future.value(_emptyPage);
+    return calls.where((call) => call == 'related:$id').length == 1
+        ? related.future
+        : relatedRetry.future;
   }
 
   @override
@@ -55,7 +93,11 @@ class _ArticleApi extends HgApi {
   }
 }
 
-Future<void> _openArticle(WidgetTester tester, _ArticleApi api) async {
+Future<void> _openArticle(
+  WidgetTester tester,
+  _ArticleApi api, {
+  bool viaFeed = false,
+}) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -65,14 +107,100 @@ Future<void> _openArticle(WidgetTester tester, _ArticleApi api) async {
       value: api,
       child: MaterialApp(
         theme: buildHgTheme(Brightness.light),
-        home: const PostDetailPage(postId: 24),
+        home: viaFeed ? const PostsPage() : const PostDetailPage(postId: 24),
       ),
     ),
   );
-  await tester.pump(const Duration(milliseconds: 100));
+  if (viaFeed) {
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_post.title).hitTestable());
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }
 
 void main() {
+  testWidgets('community related retry restores only that section in place', (
+    tester,
+  ) async {
+    final api = _ArticleApi(longBody: true);
+    await _openArticle(tester, api, viaFeed: true);
+    expect(find.text(_paragraph).hitTestable(), findsOneWidget);
+    api.adjacent.complete(const HgPostAdjacent(previous: _previous));
+    api.related.completeError(
+      const HgApiException('相关阅读暂时不可用', statusCode: 503),
+    );
+    await tester.pumpAndSettle();
+
+    final detail = find.byType(PostDetailPage);
+    final scrollable = find.descendant(
+      of: detail,
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scrollable).position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final retry = find.text('相关阅读加载失败，重试').hitTestable();
+    expect(retry, findsOneWidget, reason: '只有相关阅读失败时，读者应能在正文下方单独恢复它');
+    expect(find.text(_lastParagraph).hitTestable(), findsOneWidget);
+    expect(find.text(_previous.title).hitTestable(), findsOneWidget);
+    final offset = position.pixels;
+    expect(offset, greaterThan(0));
+    final before = [...api.calls];
+
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(retry, findsNothing);
+    expect(find.text('正在重试相关阅读…').hitTestable(), findsOneWidget);
+    expect(api.calls, [...before, 'related:24']);
+    expect(position.pixels, closeTo(offset, 1));
+    expect(find.text(_lastParagraph).hitTestable(), findsOneWidget);
+
+    api.relatedRetry.complete(_relatedPage);
+    await tester.pumpAndSettle();
+    expect(position.pixels, closeTo(offset, 1));
+    expect(find.text(_lastParagraph).hitTestable(), findsOneWidget);
+    expect(find.text(_previous.title).hitTestable(), findsOneWidget);
+    expect(retry, findsNothing);
+    expect(api.calls, [...before, 'related:24']);
+
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_related.title).hitTestable());
+    await tester.pumpAndSettle();
+    expect(tester.widget<PostDetailPage>(detail).postId, 25);
+    await tester.tap(
+      find.byIcon(Icons.arrow_back_ios_new_rounded).hitTestable(),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(PostsPage), findsOneWidget);
+    expect(find.text(_post.title).hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'an empty related retry reports no recommendations, not failure',
+    (tester) async {
+      final api = _ArticleApi();
+      await _openArticle(tester, api);
+      api.adjacent.complete(const HgPostAdjacent());
+      api.related.completeError(const HgApiException('相关阅读暂时不可用'));
+      await tester.pumpAndSettle();
+
+      final retry = find.text('相关阅读加载失败，重试').hitTestable();
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      api.relatedRetry.complete(_emptyPage);
+      await tester.pumpAndSettle();
+      expect(find.text('暂无相关阅读').hitTestable(), findsOneWidget);
+      expect(retry, findsNothing);
+      expect(find.text(_paragraph).hitTestable(), findsOneWidget);
+      expect(api.calls, ['post:24', 'adjacent:24', 'related:24', 'related:24']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('body and related posts do not wait for failed adjacent links', (
     tester,
   ) async {
