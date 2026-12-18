@@ -23,6 +23,7 @@ class HgVideoController extends ChangeNotifier {
   bool _ended = false;
   bool _disposed = false;
   bool _seeking = false;
+  Duration _lastKnownPosition = Duration.zero;
 
   bool get isReady => _controller?.value.isInitialized ?? false;
   bool get isPlaying => _controller?.value.isPlaying ?? false;
@@ -47,7 +48,13 @@ class HgVideoController extends ChangeNotifier {
     return ratio > 0 ? ratio : 9 / 16;
   }
 
-  Duration get position => _controller?.value.position ?? Duration.zero;
+  Duration get position {
+    final value = _controller?.value;
+    // video_player replaces its value (including position) on stream errors.
+    return value?.hasError == true
+        ? _lastKnownPosition
+        : (value?.position ?? Duration.zero);
+  }
 
   Duration get duration => _controller?.value.duration ?? Duration.zero;
 
@@ -93,14 +100,15 @@ class HgVideoController extends ChangeNotifier {
   void _handleVideoValue() {
     if (_disposed) return;
     final value = _controller?.value;
-    if (value != null &&
-        value.isInitialized &&
-        !_seeking &&
-        !_ended &&
-        value.duration > Duration.zero &&
-        value.isCompleted) {
-      _ended = true;
-      onEnded?.call();
+    if (value != null && value.isInitialized && !value.hasError) {
+      _lastKnownPosition = value.position;
+      if (!_seeking &&
+          !_ended &&
+          value.duration > Duration.zero &&
+          value.isCompleted) {
+        _ended = true;
+        onEnded?.call();
+      }
     }
     notifyListeners();
   }

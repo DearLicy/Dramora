@@ -328,6 +328,65 @@ void main() {
     expect(platform.playing[1], isTrue);
   });
 
+  testWidgets(
+    'playback recovery resumes the last position after a stream error',
+    (tester) async {
+      await mount(tester);
+      List<int> episodePlayers() => platform.sources.entries
+          .where((entry) => entry.value.endsWith('/1.m3u8'))
+          .map((entry) => entry.key)
+          .toList();
+
+      Future<void> doubleTapRight() async {
+        const right = Offset(320, 300);
+        await tester.tapAt(right);
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(right);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      Future<void> streamError(int player) async {
+        platform.events[player]!.addError(
+          PlatformException(
+            code: 'VideoError',
+            message: 'synthetic media error',
+          ),
+        );
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      final original = episodePlayers().single;
+      await doubleTapRight();
+      expect(platform.positions[original], const Duration(seconds: 10));
+
+      await streamError(original);
+      expect(episodePlayers(), hasLength(2));
+      final automatic = episodePlayers().last;
+      expect(platform.playing[automatic], isTrue);
+      expect(platform.positions[automatic], const Duration(seconds: 10));
+
+      await doubleTapRight();
+      expect(platform.positions[automatic], const Duration(seconds: 20));
+      await streamError(automatic);
+      expect(episodePlayers(), hasLength(2));
+
+      final retry = find.text('重新加载');
+      expect(retry.hitTestable(), findsOneWidget);
+      await tester.tap(retry);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(episodePlayers(), hasLength(3));
+      final manual = episodePlayers().last;
+      expect(platform.playing[manual], isTrue);
+      expect(platform.positions[manual], const Duration(seconds: 20));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('double tap right seeks forward ten seconds', (tester) async {
     await mount(tester);
     final right = Offset(320, 300);
