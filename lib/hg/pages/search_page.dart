@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api/hg_api.dart';
 import '../models/hg_models.dart';
 import '../theme/hg_theme.dart';
+import '../utils/hg_format.dart' show showHgSnack;
 import '../widgets/hg_components.dart';
 import 'detail_page.dart';
 import 'tag_feed_page.dart';
@@ -22,6 +23,7 @@ class SearchPage extends StatefulWidget {
 
 class _SearchPageState extends State<SearchPage> {
   static const _historyKey = 'guomu.search.history';
+  static Future<void>? _historyWrites;
 
   static const _resultGridInset = 16.0;
   static const _resultGrid = SliverGridDelegateWithMaxCrossAxisExtent(
@@ -45,6 +47,7 @@ class _SearchPageState extends State<SearchPage> {
   int _page = 1;
   int _pages = 1;
   int _requestVersion = 0;
+  int _historyRevision = 0;
   int _suggestionVersion = 0;
   bool _editing = false;
   bool _discovering = true;
@@ -81,9 +84,16 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _loadHistory() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() => _history = prefs.getStringList(_historyKey) ?? const []);
+    final revision = _historyRevision;
+    try {
+      final pending = _historyWrites;
+      if (pending != null) await pending;
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted || revision != _historyRevision) return;
+      setState(() => _history = prefs.getStringList(_historyKey) ?? const []);
+    } catch (_) {
+      // Search is still useful when local storage is unavailable.
+    }
   }
 
   Future<void> _loadDiscovery() async {
@@ -187,13 +197,53 @@ class _SearchPageState extends State<SearchPage> {
       clean,
       ..._history.where((item) => item != clean),
     ].take(10).toList(growable: false);
+    _historyRevision++;
     if (mounted) setState(() => _history = next);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_historyKey, next);
+      await _writeHistory(next);
     } catch (_) {
       // A local history write must not interrupt searching.
     }
+  }
+
+  Future<void> _clearHistory() async {
+    if (_history.isEmpty) return;
+    final previous = _history;
+    final revision = ++_historyRevision;
+    setState(() => _history = const []);
+    try {
+      await _writeHistory(const []);
+    } catch (_) {
+      if (!mounted || revision != _historyRevision) return;
+      setState(() => _history = previous);
+      showHgSnack(context, '搜索记录未能清空，请重试');
+    }
+  }
+
+  Future<void> _writeHistory(List<String> next) {
+    // Clearing disk history must complete before saving a subsequent search,
+    // including when the search route is reopened while a write is pending.
+    final write = (_historyWrites ?? Future<void>.value()).then((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      if (next.isEmpty) {
+        try {
+          if (await prefs.remove(_historyKey)) return;
+        } catch (_) {
+          // Either result means the caller must not claim deletion succeeded.
+        }
+        // The legacy preferences API removes its cached copy before disk
+        // confirms deletion. Re-read disk before showing the failure.
+        await prefs.reload();
+        throw StateError('Search history could not be cleared');
+      }
+      await prefs.setStringList(_historyKey, next);
+    });
+    late final Future<void> tail;
+    tail = write.catchError((Object _) {}).whenComplete(() {
+      if (identical(_historyWrites, tail)) _historyWrites = null;
+    });
+    _historyWrites = tail;
+    return write;
   }
 
   Future<void> _search({String? keyword, bool more = false}) async {
@@ -339,11 +389,7 @@ class _SearchPageState extends State<SearchPage> {
                   words: _history,
                   onTap: (word) => _search(keyword: word),
                   trailing: TextButton(
-                    onPressed: () async {
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.remove(_historyKey);
-                      if (mounted) setState(() => _history = const []);
-                    },
+                    onPressed: _clearHistory,
                     child: const Text('清空'),
                   ),
                 ),

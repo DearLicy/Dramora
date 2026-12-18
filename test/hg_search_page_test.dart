@@ -16,6 +16,9 @@ import 'package:guomu/hg/utils/hg_local_history.dart';
 import 'package:guomu/hg/widgets/hg_components.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// Controls platform write order without changing the app's dependencies.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 HgPage<HgVideoCard> _page(List<int> ids, {int page = 1, int pages = 1}) =>
     HgPage(
@@ -61,10 +64,53 @@ class _SearchApi extends HgApi {
       HgVideoDetail.fromJson({'id': id, 'title': '短剧$id', 'cover': ''});
 }
 
+const _searchHistoryKey = 'guomu.search.history';
+
+class _DelayedHistoryStore extends InMemorySharedPreferencesStore {
+  _DelayedHistoryStore()
+    : super.withData({
+        'flutter.$_searchHistoryKey': ['待清空的搜索词'],
+      });
+
+  final removes = <Completer<bool>>[];
+  final updates = <List<String>>[];
+
+  @override
+  Future<bool> remove(String key) async {
+    if (key != 'flutter.$_searchHistoryKey') return super.remove(key);
+    final removal = Completer<bool>();
+    removes.add(removal);
+    if (!await removal.future) return false;
+    return super.remove(key);
+  }
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (key == 'flutter.$_searchHistoryKey') {
+      updates.add(List<String>.from(value as List));
+    }
+    return super.setValue(valueType, key, value);
+  }
+}
+
+Future<({SharedPreferences prefs, _DelayedHistoryStore store})>
+_historyFixture() async {
+  final previous = SharedPreferencesStorePlatform.instance;
+  final store = _DelayedHistoryStore();
+  SharedPreferences.resetStatic();
+  SharedPreferencesStorePlatform.instance = store;
+  addTearDown(() {
+    SharedPreferencesStorePlatform.instance = previous;
+    SharedPreferences.resetStatic();
+  });
+  return (prefs: await SharedPreferences.getInstance(), store: store);
+}
+
 Future<void> _mount(
   WidgetTester tester,
   HgApi api, {
   bool dark = false,
+  SharedPreferences? preferences,
   Size viewport = const Size(390, 844),
   TargetPlatform? platform,
 }) async {
@@ -72,8 +118,8 @@ Future<void> _mount(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  SharedPreferences.setMockInitialValues({});
-  final prefs = await SharedPreferences.getInstance();
+  if (preferences == null) SharedPreferences.setMockInitialValues({});
+  final prefs = preferences ?? await SharedPreferences.getInstance();
   final auth = AuthController(api, prefs);
   final downloads = HgDownloadManager(api, prefs);
   await tester.pumpWidget(
@@ -140,6 +186,63 @@ HgApi _realApi(
 }
 
 void main() {
+  testWidgets('a slow history clear cannot erase the next search', (
+    tester,
+  ) async {
+    final fixture = await _historyFixture();
+    final api = _SearchApi()..recommendations.complete(_page([]));
+    await _mount(tester, api, preferences: fixture.prefs);
+    await tester.pumpAndSettle();
+    expect(find.text('待清空的搜索词'), findsOneWidget);
+    await tester.tap(find.text('清空'));
+    await tester.pump();
+    expect(fixture.store.removes, hasLength(1));
+
+    await _submit(tester, '新搜索词');
+    api.pending.single.complete(_page([9]));
+    await tester.pumpAndSettle();
+    expect(_shown(tester), [9]);
+    await tester.tap(find.byTooltip('清空搜索'));
+    await tester.pumpAndSettle();
+    expect(find.text('待清空的搜索词'), findsNothing);
+    expect(find.text('新搜索词'), findsOneWidget);
+    expect(fixture.store.updates, isEmpty);
+
+    fixture.store.removes.single.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('新搜索词'), findsOneWidget);
+    expect(fixture.store.updates, [
+      ['新搜索词'],
+    ]);
+    await fixture.prefs.reload();
+    expect(fixture.prefs.getStringList(_searchHistoryKey), ['新搜索词']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('failed history deletion keeps the visible list and can retry', (
+    tester,
+  ) async {
+    final fixture = await _historyFixture();
+    final api = _SearchApi()..recommendations.complete(_page([]));
+    await _mount(tester, api, preferences: fixture.prefs);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空'));
+    await tester.pump();
+    fixture.store.removes.single.complete(false);
+    await tester.pumpAndSettle();
+    expect(find.text('搜索记录未能清空，请重试'), findsOneWidget);
+    expect(find.text('待清空的搜索词'), findsOneWidget);
+
+    await tester.tap(find.text('清空'));
+    await tester.pump();
+    fixture.store.removes.last.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('待清空的搜索词'), findsNothing);
+    await fixture.prefs.reload();
+    expect(fixture.prefs.getStringList(_searchHistoryKey), isNull);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final tagsAvailable in [true, false]) {
     testWidgets(
       'search remains usable when discovery fails (tags: $tagsAvailable)',
