@@ -519,6 +519,68 @@ void main() {
   );
 
   testWidgets(
+    'refreshing the same search keeps its results and retries page one',
+    (tester) async {
+      final api = _SearchApi();
+      await _mount(tester, api);
+      await _submit(tester, '合成原关键词');
+      api.pending.single.complete(_page([41, 42], pages: 2));
+      await tester.pump();
+      expect(api.requests, [('合成原关键词', 1), ('合成原关键词', 2)]);
+      api.pending.last.completeError(
+        const HgApiException('合成翻页失败', statusCode: 503),
+      );
+      await tester.pumpAndSettle();
+      expect(_shown(tester), [41, 42]);
+      final paginationRetry = find.text('加载中断，点此重试');
+      expect(paginationRetry.hitTestable(), findsOneWidget);
+
+      await tester.tap(find.text('搜索').hitTestable());
+      await tester.pump();
+      expect(api.requests, [('合成原关键词', 1), ('合成原关键词', 2), ('合成原关键词', 1)]);
+      expect(paginationRetry, findsNothing);
+      expect(
+        _shown(tester),
+        [41, 42],
+        reason:
+            'Refreshing a query should not remove its already readable cards',
+      );
+      api.pending.last.completeError(
+        const HgApiException('合成重新搜索失败', statusCode: 503),
+      );
+      await tester.pumpAndSettle();
+      expect(_shown(tester), [41, 42]);
+      expect(find.byType(HgErrorState), findsNothing);
+      final retry = find.text('搜索刷新失败，重试');
+      expect(retry.hitTestable(), findsOneWidget);
+      expect(paginationRetry.hitTestable(), findsOneWidget);
+
+      await tester.tap(retry);
+      await tester.pump();
+      expect(api.requests, [
+        ('合成原关键词', 1),
+        ('合成原关键词', 2),
+        ('合成原关键词', 1),
+        ('合成原关键词', 1),
+      ]);
+      expect(_shown(tester), [41, 42]);
+      api.pending.last.complete(_page([43]));
+      await tester.pumpAndSettle();
+      expect(_shown(tester), [43]);
+      expect(retry, findsNothing);
+      expect(paginationRetry, findsNothing);
+
+      await _submit(tester, '合成新关键词');
+      expect(api.requests.last, ('合成新关键词', 1));
+      expect(_shown(tester), isEmpty);
+      api.pending.last.complete(_page([44]));
+      await tester.pumpAndSettle();
+      expect(_shown(tester), [44]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'pagination failure keeps results and retries the same page without duplicate cards',
     (tester) async {
       final api = _SearchApi();

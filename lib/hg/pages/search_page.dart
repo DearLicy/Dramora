@@ -252,6 +252,7 @@ class _SearchPageState extends State<SearchPage> {
         (more && (_editing || _loadingMore || _loading || _page >= _pages))) {
       return;
     }
+    final keepResults = !more && text == _submitted && _items.isNotEmpty;
     final version = more ? _requestVersion : ++_requestVersion;
     final page = more ? _page + 1 : 1;
     if (!more) {
@@ -262,17 +263,22 @@ class _SearchPageState extends State<SearchPage> {
       unawaited(_saveHistory(text));
     }
     setState(() {
-      _moreError = null;
       if (more) {
+        _moreError = null;
         _loadingMore = true;
       } else {
         _loading = true;
         _loadingMore = false;
         _editing = false;
         _submitted = text;
-        _page = 1;
-        _pages = 1;
-        _items = const [];
+        // Don't replace usable results with a skeleton when refreshing the
+        // same query. Keep its pagination state until page one succeeds.
+        if (!keepResults) {
+          _page = 1;
+          _pages = 1;
+          _items = const [];
+          _moreError = null;
+        }
         _liveSuggestions = const [];
         _error = null;
       }
@@ -293,6 +299,7 @@ class _SearchPageState extends State<SearchPage> {
       ];
       setState(() {
         _items = nextItems;
+        if (!more) _moreError = null;
         // Some sources repeat the previous page number in their metadata.
         // Keep the cursor moving so a short list cannot reload forever.
         _page = result.pagination.page < page ? page : result.pagination.page;
@@ -490,14 +497,14 @@ class _SearchPageState extends State<SearchPage> {
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 80)),
           ],
-          if (_loading)
+          if (_loading && _items.isEmpty)
             const SliverToBoxAdapter(
               child: HgLoading(
                 gridDelegate: _resultGrid,
                 gridHorizontalInset: _resultGridInset,
               ),
             )
-          else if (_error != null && hasSearch)
+          else if (_error != null && hasSearch && _items.isEmpty)
             SliverToBoxAdapter(
               child: HgErrorState(
                 error: _error!,
@@ -532,6 +539,33 @@ class _SearchPageState extends State<SearchPage> {
                 ),
               ),
             ),
+            if (_loading)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  child: LinearProgressIndicator(
+                    minHeight: 2,
+                    semanticsLabel: '正在刷新搜索结果',
+                  ),
+                ),
+              )
+            else if (_error != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Semantics(
+                      liveRegion: true,
+                      child: TextButton.icon(
+                        onPressed: () => _search(keyword: _submitted),
+                        icon: const Icon(Icons.refresh_rounded, size: 17),
+                        label: const Text('搜索刷新失败，重试'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (_items.isEmpty && _page >= _pages)
               SliverToBoxAdapter(
                 child: HgEmptyState(
@@ -570,35 +604,36 @@ class _SearchPageState extends State<SearchPage> {
                   }, childCount: _items.length),
                 ),
               ),
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: 90,
-                child: Center(
-                  child: _loadingMore
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : _moreError != null
-                      ? TextButton.icon(
-                          onPressed: () =>
-                              _search(keyword: _submitted, more: true),
-                          icon: const Icon(Icons.refresh_rounded, size: 18),
-                          label: const Text('加载中断，点此重试'),
-                        )
-                      : Text(
-                          _items.isEmpty || _page < _pages ? '' : '已经到底了',
-                          style: TextStyle(
-                            color: theme.colorScheme.onSurface.withValues(
-                              alpha: 0.34,
+            if (!_loading)
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 90,
+                  child: Center(
+                    child: _loadingMore
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : _moreError != null
+                        ? TextButton.icon(
+                            onPressed: () =>
+                                _search(keyword: _submitted, more: true),
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('加载中断，点此重试'),
+                          )
+                        : Text(
+                            _items.isEmpty || _page < _pages ? '' : '已经到底了',
+                            style: TextStyle(
+                              color: theme.colorScheme.onSurface.withValues(
+                                alpha: 0.34,
+                              ),
+                              fontSize: 11,
                             ),
-                            fontSize: 11,
                           ),
-                        ),
+                  ),
                 ),
               ),
-            ),
           ],
         ],
       ),
