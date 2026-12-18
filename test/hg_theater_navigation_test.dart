@@ -20,6 +20,8 @@ class _TheaterApi extends HgApi {
 
   final calls = <String>[];
   bool failFeed = false;
+  bool failShorts = false;
+  String shortListTitle = '短剧片单';
 
   @override
   Future<HgPage<HgVideoCard>> feed({
@@ -46,7 +48,9 @@ class _TheaterApi extends HgApi {
     String sort = '',
   }) async {
     calls.add(category);
-    return category == 'ai-duanju' ? _page(2, '短剧片单') : _page(3, '漫剧片单');
+    if (category != 'ai-duanju') return _page(3, '漫剧片单');
+    if (failShorts) throw const HgApiException('合成短剧刷新失败', statusCode: 503);
+    return _page(2, shortListTitle);
   }
 
   HgPage<HgVideoCard> _page(int id, String title) => HgPage(
@@ -113,6 +117,48 @@ void main() {
     expect(api.calls, ['全部', '全部']);
     expect(_card(1), findsOneWidget);
   });
+
+  testWidgets(
+    'a failed theater filter refresh keeps its cards and has scoped retry',
+    (tester) async {
+      final api = _TheaterApi();
+      await _showTheater(tester, api);
+      await tester.tap(find.text('短剧'));
+      await tester.pumpAndSettle();
+      expect(_card(2).hitTestable(), findsOneWidget);
+
+      api.failShorts = true;
+      await tester.drag(
+        find.byKey(const PageStorageKey<String>('theater-1')),
+        const Offset(0, 360),
+      );
+      await tester.pumpAndSettle();
+
+      final retry = find.text('刷新失败，重试');
+      expect(api.calls, ['全部', 'ai-duanju', 'ai-duanju']);
+      expect(_card(2).hitTestable(), findsOneWidget);
+      expect(retry.hitTestable(), findsOneWidget);
+
+      await tester.tap(find.text('全部'));
+      await tester.pumpAndSettle();
+      expect(_card(1).hitTestable(), findsOneWidget);
+      expect(retry.hitTestable(), findsNothing);
+      await tester.tap(find.text('短剧'));
+      await tester.pumpAndSettle();
+      expect(_card(2).hitTestable(), findsOneWidget);
+      expect(retry.hitTestable(), findsOneWidget);
+      expect(api.calls, ['全部', 'ai-duanju', 'ai-duanju']);
+
+      api.failShorts = false;
+      api.shortListTitle = '恢复后的短剧片单';
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(api.calls, ['全部', 'ai-duanju', 'ai-duanju', 'ai-duanju']);
+      expect(find.text('恢复后的短剧片单'), findsWidgets);
+      expect(retry.hitTestable(), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('theater filters can be reached and activated by keyboard', (
     tester,

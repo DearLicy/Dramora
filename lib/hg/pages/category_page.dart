@@ -144,6 +144,23 @@ class _CategoryPageState extends State<CategoryPage> {
               parent: AlwaysScrollableScrollPhysics(),
             ),
             slivers: [
+              if (error != null && videos.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: horizontal),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Semantics(
+                        liveRegion: true,
+                        child: TextButton.icon(
+                          onPressed: () => _loadTab(tabIndex, force: true),
+                          icon: const Icon(Icons.refresh_rounded, size: 17),
+                          label: const Text('刷新失败，重试'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               if (loading && videos.isEmpty)
                 const SliverToBoxAdapter(child: HgLoading())
               else if (error != null && videos.isEmpty)
