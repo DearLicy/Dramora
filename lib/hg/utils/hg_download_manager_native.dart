@@ -64,6 +64,7 @@ class HgDownloadManager extends ChangeNotifier {
     await Future<void>.value();
     final restored = HgDownloadTask.decodeList(_prefs.getString(_storageKey));
     final interrupted = <HgDownloadTask>[];
+    var repairedCache = false;
     for (final task in restored) {
       final episodes = <int, HgDownloadedEpisode>{};
       for (final episode in task.episodes.values) {
@@ -80,17 +81,45 @@ class HgDownloadManager extends ChangeNotifier {
         speedBytesPerSecond: 0,
         localCover: localCover,
       );
+      if (episodes.length < task.episodes.length) {
+        repairedCache = true;
+        final expected = task.totalEpisodes >= task.episodes.length
+            ? task.totalEpisodes
+            : task.episodes.length;
+        final remainingBytes = normalized.downloadedBytes;
+        normalized = normalized.copyWith(
+          totalEpisodes: expected,
+          state: task.isDownloading
+              ? task.state
+              : episodes.isEmpty
+              ? '已暂停'
+              : '部分缓存',
+          progress: episodes.length / expected,
+          receivedBytes: remainingBytes,
+          totalBytes: remainingBytes,
+          lastError: '部分离线文件已丢失，可继续下载',
+        );
+      }
       if (normalized.isDownloading) {
         normalized = normalized.copyWith(state: '等待恢复');
         interrupted.add(normalized);
       }
       _tasks.add(normalized);
-      if (normalized.localCover.isEmpty && normalized.cover.isNotEmpty) {
-        unawaited(_ensureLocalCover(normalized.videoId, normalized.cover));
+    }
+    if (repairedCache) {
+      try {
+        await _persist();
+      } catch (_) {
+        // A storage failure must not hide the remaining files or retry action.
       }
     }
     _restored = true;
     notifyListeners();
+    for (final task in _tasks) {
+      if (task.localCover.isEmpty && task.cover.isNotEmpty) {
+        unawaited(_ensureLocalCover(task.videoId, task.cover));
+      }
+    }
     if (interrupted.isNotEmpty) {
       unawaited(_resumeInterrupted(interrupted));
     }

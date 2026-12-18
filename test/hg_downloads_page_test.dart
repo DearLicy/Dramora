@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -116,6 +117,78 @@ Widget _host(HgDownloadManager manager, HgApi api) {
 }
 
 void main() {
+  for (final keepFirst in [true, false]) {
+    testWidgets(
+      'restored cache offers resume with ${keepFirst ? 'one missing file' : 'all files missing'}',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final root = Directory.systemTemp.createTempSync('dramora-restore-ui-');
+        addTearDown(() => root.deleteSync(recursive: true));
+        final first = File('${root.path}/episode-1.mp4');
+        if (keepFirst) first.writeAsBytesSync([0, 1, 2, 3]);
+        final task = HgDownloadTask(
+          videoId: 51,
+          title: '复测离线缓存',
+          cover: '',
+          totalEpisodes: 2,
+          state: '已缓存',
+          progress: 1,
+          receivedBytes: 8,
+          totalBytes: 8,
+          episodes: {
+            for (final n in [1, 2])
+              n: HgDownloadedEpisode(
+                number: n,
+                directory: root.path,
+                manifestPath: '${root.path}/episode-$n.mp4',
+                bytes: 4,
+                updatedAt: '',
+              ),
+          },
+        );
+        SharedPreferences.setMockInitialValues({
+          'guomu.downloads.v1': jsonEncode([task.toJson()]),
+        });
+        final prefs = await SharedPreferences.getInstance();
+        final api = _ManualUpdateApi();
+        final manager = HgDownloadManager(api, prefs);
+        addTearDown(manager.dispose);
+        await tester.runAsync(manager.restore);
+        await tester.pumpWidget(_host(manager, api));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(keepFirst ? '部分缓存 · 已缓存 1/2 集' : '已暂停 · 可继续下载'),
+          findsOneWidget,
+        );
+        final repaired = manager.tasks.single;
+        expect(repaired.episodes.keys, keepFirst ? [1] : isEmpty);
+        expect(repaired.progress, keepFirst ? .5 : 0);
+        expect(repaired.downloadedBytes, keepFirst ? 4 : 0);
+        expect(repaired.isComplete, isFalse);
+
+        final saved = HgDownloadTask.decodeList(
+          prefs.getString('guomu.downloads.v1'),
+        ).single;
+        expect(saved.state, repaired.state);
+        expect(saved.episodes.keys, repaired.episodes.keys);
+        expect(saved.receivedBytes, repaired.downloadedBytes);
+
+        await tester.tap(find.byKey(const ValueKey('hg-download-resume-51')));
+        await tester.pump();
+        expect(api.requests, hasLength(1));
+        api.requests.single.completeError(const HgApiException('模拟网络离线'));
+        await tester.pumpAndSettle();
+        expect(find.text('模拟网络离线'), findsOneWidget);
+        expect(manager.tasks.single.episodes.keys, repaired.episodes.keys);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('another tap cannot report success while the check is pending', (
     tester,
   ) async {
