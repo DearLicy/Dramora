@@ -10,17 +10,22 @@ const _launchCountKey = 'guomu.review.prompt.launches.v1';
 
 Future<void> maybeShowHgReviewPrompt(
   BuildContext context,
-  SharedPreferences prefs,
-) async {
+  SharedPreferences prefs, {
+  required bool Function() canPresent,
+}) async {
   if (prefs.getBool(_reviewShownKey) ?? false) return;
   final launches = (prefs.getInt(_launchCountKey) ?? 0) + 1;
   await prefs.setInt(_launchCountKey, launches);
   if (launches < 3) return;
   await Future<void>.delayed(const Duration(seconds: 18));
-  if (!context.mounted || (prefs.getBool(_reviewShownKey) ?? false)) return;
-  await prefs.setBool(_reviewShownKey, true);
-  if (!context.mounted) return;
-  await showHgAdaptiveSheetBuilder<void>(
+  // Skip this launch rather than interrupt another route or tab. Present
+  // before awaiting storage so a route change cannot slip between the checks.
+  if (!context.mounted ||
+      (prefs.getBool(_reviewShownKey) ?? false) ||
+      !canPresent()) {
+    return;
+  }
+  final sheet = showHgAdaptiveSheetBuilder<void>(
     context,
     barrierColor: Colors.black.withValues(alpha: 0.4),
     builder: (sheetContext) => Builder(
@@ -103,6 +108,8 @@ Future<void> maybeShowHgReviewPrompt(
       ),
     ),
   );
+  await prefs.setBool(_reviewShownKey, true);
+  await sheet;
 }
 
 Future<void> _open(BuildContext context, String url) async {

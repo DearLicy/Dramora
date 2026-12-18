@@ -79,7 +79,19 @@ class _RootShellState extends State<RootShell>
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
-      unawaited(maybeShowHgReviewPrompt(context, prefs));
+      unawaited(
+        maybeShowHgReviewPrompt(
+          context,
+          prefs,
+          canPresent: () =>
+              _index == 0 &&
+              !_startupChecksRunning &&
+              !_sessionExpiredSheetScheduled &&
+              WidgetsBinding.instance.lifecycleState ==
+                  AppLifecycleState.resumed &&
+              ModalRoute.isCurrentOf(context) == true,
+        ),
+      );
       unawaited(
         HgDeepLinkService.initialize(
           onLink: (uri) async {
