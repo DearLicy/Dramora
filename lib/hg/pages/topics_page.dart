@@ -401,12 +401,12 @@ class _TopicDetailPageState extends State<TopicDetailPage> {
         size: 20,
       );
       if (!mounted) return;
+      final seen = _videos.map((item) => item.id).toSet();
       setState(() {
-        _videos.addAll(
-          detail.videos.items.where(
-            (next) => !_videos.any((old) => old.id == next.id),
-          ),
-        );
+        _videos = [
+          ..._videos,
+          ...detail.videos.items.where((next) => seen.add(next.id)),
+        ];
         _page = detail.videos.pagination.page;
         _pages = detail.videos.pagination.pages;
       });
