@@ -22,13 +22,15 @@ class DownloadsPage extends StatefulWidget {
 }
 
 class _DownloadsPageState extends State<DownloadsPage> {
-  late final Future<void> _initialRestore;
+  Future<void>? _initialRestore;
   bool _checkingUpdates = false;
 
   @override
   void initState() {
     super.initState();
-    _initialRestore = context.read<HgDownloadManager>().restore();
+    final manager = context.read<HgDownloadManager>();
+    // Reopening an already restored library should not paint a loading frame.
+    if (!manager.localIndexReady) _initialRestore = manager.restore();
   }
 
   Future<void> _checkUpdates() async {
@@ -57,8 +59,10 @@ class _DownloadsPageState extends State<DownloadsPage> {
   @override
   Widget build(BuildContext context) {
     final manager = context.watch<HgDownloadManager>();
+    final initialRestore = _initialRestore;
+    if (initialRestore == null) return _buildLibrary(context, manager);
     return FutureBuilder<void>(
-      future: _initialRestore,
+      future: initialRestore,
       builder: (context, snapshot) {
         // Choose the initial tab only after the local index is ready. An
         // in-progress restore doesn't mean the library has no cached dramas.

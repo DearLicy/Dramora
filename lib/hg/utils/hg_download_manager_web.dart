@@ -17,6 +17,7 @@ class HgDownloadManager extends ChangeNotifier {
   final SharedPreferences _prefs;
 
   List<HgDownloadTask> get tasks => const [];
+  bool get localIndexReady => true;
   bool get autoUpdateDefault => true;
   HgDownloadTask? taskFor(int videoId) => null;
   bool isEpisodeDownloaded(int videoId, int episode) => false;

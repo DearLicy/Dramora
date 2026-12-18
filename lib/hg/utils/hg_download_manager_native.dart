@@ -39,6 +39,7 @@ class HgDownloadManager extends ChangeNotifier {
   Future<void> Function(HgDownloadTask task)? onDownloadCompleted;
 
   List<HgDownloadTask> get tasks => List.unmodifiable(_tasks);
+  bool get localIndexReady => _restored;
   bool get autoUpdateDefault =>
       _prefs.getBool(HgSettingsKeys.autoUpdateDownloads) ?? true;
 

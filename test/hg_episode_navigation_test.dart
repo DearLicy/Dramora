@@ -132,6 +132,8 @@ class _CachedDownloads extends HgDownloadManager {
   _CachedDownloads(super.api, super.prefs, this.task);
   final HgDownloadTask task;
   @override
+  bool get localIndexReady => true;
+  @override
   List<HgDownloadTask> get tasks => [task];
   @override
   HgDownloadTask? taskFor(int videoId) => videoId == task.videoId ? task : null;
