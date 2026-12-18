@@ -221,8 +221,8 @@ class _EpisodesSheetState extends State<_EpisodesSheet> {
                           key: index == _segment ? _selectedRange : null,
                           padding: const EdgeInsets.only(right: 22),
                           child: _SegmentTab(
-                            label:
-                                '${episodes[first].number}-${episodes[last].number}',
+                            firstEpisode: episodes[first].number,
+                            lastEpisode: episodes[last].number,
                             selected: _segment == index,
                             onTap: () => setState(() => _segment = index),
                           ),
@@ -292,8 +292,9 @@ class _SheetTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    return _EpisodeSheetControl(
+      label: label,
+      selected: selected,
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.only(top: 2, bottom: 14),
@@ -327,25 +328,30 @@ class _SheetTab extends StatelessWidget {
 
 class _SegmentTab extends StatelessWidget {
   const _SegmentTab({
-    required this.label,
+    required this.firstEpisode,
+    required this.lastEpisode,
     required this.selected,
     required this.onTap,
   });
 
-  final String label;
+  final int firstEpisode;
+  final int lastEpisode;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return HgPressable(
+    return _EpisodeSheetControl(
+      label: firstEpisode == lastEpisode
+          ? '集数范围：仅第 $firstEpisode 集'
+          : '第 $firstEpisode 至 $lastEpisode 集',
+      selected: selected,
       onTap: onTap,
-      semanticLabel: label,
       child: SizedBox(
         height: 48,
         child: Center(
           child: Text(
-            label,
+            '$firstEpisode-$lastEpisode',
             style: TextStyle(
               color: selected ? context.hgOnSurface : context.hgMuted,
               fontSize: 16,
@@ -378,7 +384,9 @@ class _EpisodeCell extends StatelessWidget {
           : context.hgSurfaceMuted,
       borderRadius: BorderRadius.circular(9),
       clipBehavior: Clip.antiAlias,
-      child: HgInkWell(
+      child: _EpisodeSheetControl(
+        label: '第 $episode 集',
+        selected: selected,
         onTap: onTap,
         child: Center(
           child: Text(
@@ -393,6 +401,33 @@ class _EpisodeCell extends StatelessWidget {
       ),
     );
   }
+}
+
+class _EpisodeSheetControl extends StatelessWidget {
+  const _EpisodeSheetControl({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    required this.child,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: HgInkWell(
+        onTap: onTap,
+        child: ExcludeSemantics(child: child),
+      ),
+    ),
+  );
 }
 
 class _IntroPane extends StatelessWidget {

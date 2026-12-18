@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/auth/app_controllers.dart';
@@ -228,6 +230,104 @@ void main() {
       },
     );
   }
+
+  testWidgets('episode sheet can switch tabs and jump episodes by keyboard', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      tester.view.physicalSize = const Size(1000, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      int? selected;
+      await tester.pumpWidget(
+        host(
+          Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  selected = await showEpisodesSheet(
+                    context,
+                    detail: _detail(numbers: List.generate(61, (i) => i + 1)),
+                    currentEpisode: 1,
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      Future<void> focusByTab(String label) async {
+        final target = find.text(label);
+        expect(target, findsOneWidget);
+        for (var i = 0; i < 10; i++) {
+          if (Focus.maybeOf(tester.element(target))?.hasPrimaryFocus ?? false) {
+            return;
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+        }
+        expect(
+          Focus.maybeOf(tester.element(target))?.hasPrimaryFocus == true,
+          isTrue,
+          reason: 'Tab must reach $label in the episode sheet',
+        );
+      }
+
+      void expectControl(String label, {required bool selected}) {
+        final target = find.bySemanticsLabel(label);
+        expect(target, findsOneWidget);
+        final data = tester.getSemantics(target).getSemanticsData();
+        expect(data.flagsCollection.isButton, isTrue);
+        expect(data.flagsCollection.isFocusable, isTrue);
+        expect(data.flagsCollection.isSelected, selected);
+        expect(data.hasAction(SemanticsAction.tap), isTrue);
+      }
+
+      expectControl('选集', selected: true);
+      expectControl('第 1 至 30 集', selected: true);
+      expectControl('第 1 集', selected: true);
+      await focusByTab('简介');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('1-30'), findsNothing);
+      expectControl('简介', selected: true);
+      await focusByTab('选集');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await focusByTab('61-61');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expectControl('集数范围：仅第 61 集', selected: true);
+      expectControl('第 61 集', selected: false);
+      // Return to the preceding range without leaving the range controls.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(
+        Focus.maybeOf(tester.element(find.text('31-60')))?.hasPrimaryFocus,
+        isTrue,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expectControl('第 31 至 60 集', selected: true);
+      expectControl('第 1 至 30 集', selected: false);
+      expectControl('第 31 集', selected: false);
+      await focusByTab('31');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(selected, 31);
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
+  });
 
   testWidgets(
     'selecting a distant episode skips intermediate playback and then auto plays next',
