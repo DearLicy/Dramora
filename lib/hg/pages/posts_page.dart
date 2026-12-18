@@ -715,6 +715,7 @@ class _ArticleBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = Theme.of(context).colorScheme;
     final blocks = _parseArticleBlocks(detail.content);
     final videoCount = blocks.whereType<_ArticleVideoBlock>().length;
     final authoredDate = detail.post.createdAt.isNotEmpty
@@ -725,8 +726,8 @@ class _ArticleBody extends StatelessWidget {
       children: [
         Text(
           detail.post.title,
-          style: const TextStyle(
-            color: Color(0xFF1F1F21),
+          style: TextStyle(
+            color: palette.onSurface,
             fontSize: 23,
             height: 1.35,
             fontWeight: FontWeight.w800,
@@ -748,8 +749,8 @@ class _ArticleBody extends StatelessWidget {
                 children: [
                   Text(
                     detail.author?.name ?? '黄果用户',
-                    style: const TextStyle(
-                      color: Color(0xFF4A4A4E),
+                    style: TextStyle(
+                      color: palette.onSurfaceVariant,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
@@ -757,8 +758,8 @@ class _ArticleBody extends StatelessWidget {
                   if (authoredDate.isNotEmpty)
                     Text(
                       authoredDate,
-                      style: const TextStyle(
-                        color: Color(0xFF99999D),
+                      style: TextStyle(
+                        color: palette.onSurfaceVariant,
                         fontSize: 10.5,
                       ),
                     ),
@@ -773,7 +774,7 @@ class _ArticleBody extends StatelessWidget {
             const SizedBox(width: 2),
             Text(
               formatCount(detail.hot),
-              style: const TextStyle(color: Color(0xFF99999D), fontSize: 11),
+              style: TextStyle(color: palette.onSurfaceVariant, fontSize: 11),
             ),
           ],
         ),
@@ -796,8 +797,8 @@ class _ArticleBody extends StatelessWidget {
                     ),
                     child: Text(
                       '#$tag',
-                      style: const TextStyle(
-                        color: Color(0xFF77777C),
+                      style: TextStyle(
+                        color: palette.onSurfaceVariant,
                         fontSize: 10.5,
                       ),
                     ),
@@ -814,8 +815,8 @@ class _ArticleBody extends StatelessWidget {
               padding: EdgeInsets.only(top: index == 0 ? 0 : 13, bottom: 9),
               child: Text(
                 block.text,
-                style: const TextStyle(
-                  color: Color(0xFF262629),
+                style: TextStyle(
+                  color: palette.onSurface,
                   fontSize: 19,
                   height: 1.4,
                   fontWeight: FontWeight.w800,
@@ -826,8 +827,8 @@ class _ArticleBody extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(
                 block.text,
-                style: const TextStyle(
-                  color: Color(0xFF3B3B3F),
+                style: TextStyle(
+                  color: palette.onSurface,
                   fontSize: 15.5,
                   height: 1.9,
                   letterSpacing: 0.1,
@@ -858,10 +859,10 @@ class _ArticleBody extends StatelessWidget {
           _AdjacentPosts(posts: _adjacentPosts(adjacent)),
         if (related.isNotEmpty) ...[
           const SizedBox(height: 20),
-          const Text(
+          Text(
             '相关阅读',
             style: TextStyle(
-              color: Color(0xFF202124),
+              color: palette.onSurface,
               fontSize: 18,
               fontWeight: FontWeight.w800,
             ),
@@ -1098,10 +1099,10 @@ class _AdjacentPosts extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 10),
-        const Text(
+        Text(
           '继续阅读',
           style: TextStyle(
-            color: Color(0xFF202124),
+            color: context.hgOnSurface,
             fontSize: 18,
             fontWeight: FontWeight.w800,
           ),
@@ -1126,17 +1127,20 @@ class _AdjacentPosts extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     '上一篇 / 下一篇',
-                    style: TextStyle(color: Color(0xFF9A9A9E), fontSize: 10),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 10,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     post.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFF3A3A3E),
+                    style: TextStyle(
+                      color: context.hgOnSurface,
                       fontSize: 13,
                       height: 1.45,
                       fontWeight: FontWeight.w600,
@@ -1194,7 +1198,10 @@ class _RelatedPostRow extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     '${formatCount(post.hot)} 热度',
-                    style: TextStyle(color: context.hgMuted, fontSize: 10),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 10,
+                    ),
                   ),
                 ],
               ),
