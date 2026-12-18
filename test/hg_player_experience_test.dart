@@ -21,6 +21,9 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
 class _VideoPlatform extends VideoPlayerPlatform {
   final events = <int, StreamController<VideoEvent>>{};
   final playing = <int, bool>{};
+  final sources = <int, String>{};
+  final volumes = <int, double>{};
+  final starts = <({int id, double volume})>[];
   final positions = <int, Duration>{};
   final seeks = <Duration>[];
   final speeds = <double>[];
@@ -41,6 +44,8 @@ class _VideoPlatform extends VideoPlayerPlatform {
         ),
       );
     playing[id] = false;
+    sources[id] = options.dataSource.uri ?? '';
+    volumes[id] = 1;
     return id;
   }
 
@@ -53,14 +58,21 @@ class _VideoPlatform extends VideoPlayerPlatform {
   @override
   Future<void> setLooping(int playerId, bool looping) async {}
   @override
-  Future<void> setVolume(int playerId, double volume) async {}
+  Future<void> setVolume(int playerId, double volume) async {
+    volumes[playerId] = volume;
+  }
+
   @override
   Future<void> setPlaybackSpeed(int playerId, double speed) async {
     speeds.add(speed);
   }
 
   @override
-  Future<void> play(int playerId) async => playing[playerId] = true;
+  Future<void> play(int playerId) async {
+    starts.add((id: playerId, volume: volumes[playerId] ?? 1));
+    playing[playerId] = true;
+  }
+
   @override
   Future<void> pause(int playerId) async => playing[playerId] = false;
   @override
@@ -400,6 +412,51 @@ void main() {
     await tester.pump();
     expect(platform.playing[1], isTrue);
   });
+
+  testWidgets(
+    'mute remains active at the first play after selecting another episode',
+    (tester) async {
+      await mount(tester, landscape: true, accessible: true);
+
+      Future<void> selectEpisode(String number) async {
+        await tester.tap(find.bySemanticsLabel('选集').hitTestable());
+        for (var i = 0; i < 7; i++) {
+          await tester.pump(const Duration(milliseconds: 80));
+        }
+        final episode = find.text(number);
+        expect(episode, findsOneWidget);
+        await tester.ensureVisible(episode);
+        await tester.tap(episode.hitTestable());
+        for (var i = 0; i < 18; i++) {
+          await tester.pump(const Duration(milliseconds: 80));
+        }
+      }
+
+      int activePlayer() =>
+          platform.playing.entries.singleWhere((e) => e.value).key;
+      await tester.tap(find.bySemanticsLabel('静音').hitTestable());
+      await tester.pump();
+      expect(platform.volumes[activePlayer()], 0);
+      expect(find.bySemanticsLabel('取消静音').hitTestable(), findsOneWidget);
+
+      await selectEpisode('2');
+      final second = activePlayer();
+      expect(platform.sources[second], endsWith('/2.m3u8'));
+      final secondStarts = platform.starts.where((event) => event.id == second);
+      expect(secondStarts, isNotEmpty);
+      expect(secondStarts.map((event) => event.volume), everyElement(0));
+      expect(find.bySemanticsLabel('取消静音').hitTestable(), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('取消静音').hitTestable());
+      await tester.pump();
+      expect(platform.volumes[second], 1);
+      await selectEpisode('1');
+      expect(platform.sources[activePlayer()], endsWith('/1.m3u8'));
+      expect(platform.volumes[activePlayer()], 1);
+      expect(find.bySemanticsLabel('静音').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'landscape controls stay visible while using accessibility navigation',

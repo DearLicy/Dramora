@@ -69,6 +69,7 @@ class _ShortVideoPageState extends State<ShortVideoPage>
   Future<void>? _nextDramaLoad;
   bool _chromeVisible = true;
   bool _speedLocked = false;
+  bool _muted = false;
   bool _applicationActive = true;
   bool _activeEpisodePlaying = false;
   final ValueNotifier<double> _speed = ValueNotifier<double>(1);
@@ -404,6 +405,11 @@ class _ShortVideoPageState extends State<ShortVideoPage>
     );
   }
 
+  void _toggleMute() {
+    setState(() => _muted = !_muted);
+    HapticFeedback.selectionClick();
+  }
+
   void _cleanScreen() => setState(() => _chromeVisible = false);
 
   void _showChrome() {
@@ -551,6 +557,8 @@ class _ShortVideoPageState extends State<ShortVideoPage>
                         prepare: (index - _currentPage).abs() <= 4,
                         chromeVisible: _chromeVisible,
                         speedLocked: _speedLocked,
+                        muted: _muted,
+                        onToggleMute: _toggleMute,
                         playbackSpeedListenable: _speed,
                         onCycleSpeed: () => unawaited(_openSpeedSheet()),
                         onShowChrome: _showChrome,
@@ -726,6 +734,8 @@ class _EpisodePlayer extends StatefulWidget {
     required this.prepare,
     required this.chromeVisible,
     required this.speedLocked,
+    required this.muted,
+    required this.onToggleMute,
     required this.playbackSpeedListenable,
     required this.onCycleSpeed,
     required this.onShowChrome,
@@ -746,6 +756,8 @@ class _EpisodePlayer extends StatefulWidget {
   final bool prepare;
   final bool chromeVisible;
   final bool speedLocked;
+  final bool muted;
+  final VoidCallback onToggleMute;
   final ValueListenable<double> playbackSpeedListenable;
   final VoidCallback onCycleSpeed;
   final VoidCallback onShowChrome;
@@ -831,6 +843,8 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
       }
       _syncPlaybackState();
       if (widget.active) unawaited(_initializeNowPlaying());
+    } else if (widget.active && oldWidget.muted != widget.muted) {
+      unawaited(_applyActiveVolume());
     }
     if (oldWidget.active != widget.active ||
         oldWidget.landscape != widget.landscape ||
@@ -1002,6 +1016,33 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
     );
   }
 
+  double get _sessionVolume => widget.muted ? 0 : 1;
+
+  Future<void> _playAtSessionVolume(HgVideoController controller) async {
+    // Apply the session choice before play so the next episode cannot emit
+    // a burst of audio, even if its controller was already prepared.
+    await controller.setVolume(_sessionVolume);
+    if (mounted && widget.active && identical(controller, _controller)) {
+      await controller.play();
+    }
+  }
+
+  Future<void> _applyActiveVolume({bool play = false}) async {
+    final controller = _controller;
+    if (controller == null) return;
+    try {
+      if (play) {
+        await _playAtSessionVolume(controller);
+      } else {
+        await controller.setVolume(_sessionVolume);
+      }
+    } catch (_) {
+      if (mounted && widget.active && identical(controller, _controller)) {
+        showHgSnack(context, play ? '暂时无法继续播放' : '暂时无法调整音量');
+      }
+    }
+  }
+
   void _syncPlaybackState() {
     if (!_showVideo) _emitProgress(force: true, allowInactive: true);
     if (_showVideo) {
@@ -1009,7 +1050,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
       if (controller == null) {
         unawaited(_initializeWhenReady());
       } else {
-        unawaited(controller.play());
+        unawaited(_applyActiveVolume(play: true));
       }
     } else {
       unawaited(_controller?.pause());
@@ -1233,7 +1274,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
           );
           if (!mounted) return;
           if (_showVideo) {
-            await controller.play();
+            await _playAtSessionVolume(controller);
           } else {
             await controller.pause();
           }
@@ -1536,14 +1577,6 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
 
   Future<void> _enterLandscape() => HgPlayerDisplay.enterLandscape();
 
-  Future<void> _toggleMute() async {
-    final controller = _controller;
-    if (controller == null) return;
-    await controller.setVolume(controller.volume > 0 ? 0 : 1);
-    if (mounted) setState(() {});
-    HapticFeedback.selectionClick();
-  }
-
   Future<void> _share() async {
     _chromeTimer?.cancel();
     final url = '${resolveHgApiBaseUrl()}/video/${widget.detail.id}/';
@@ -1641,11 +1674,11 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
               left: safeLeft + 16,
               top: top + 68,
               child: _VideoCircleButton(
-                label: _controller?.volume == 0 ? '取消静音' : '静音',
-                icon: _controller != null && _controller!.volume <= 0
+                label: widget.muted ? '取消静音' : '静音',
+                icon: widget.muted
                     ? Icons.volume_off_rounded
                     : Icons.volume_up_rounded,
-                onTap: _toggleMute,
+                onTap: widget.onToggleMute,
               ),
             ),
             if (_controller != null &&
