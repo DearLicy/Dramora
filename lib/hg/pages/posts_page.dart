@@ -177,6 +177,8 @@ class _PostsFeedPaneState extends State<_PostsFeedPane> {
   int _pages = 1;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _loadMoreFailed = false;
+  int _refreshRevision = 0;
   Object? _error;
 
   @override
@@ -198,12 +200,16 @@ class _PostsFeedPaneState extends State<_PostsFeedPane> {
 
   Future<void> _load({required bool reset}) async {
     if (reset) {
+      _refreshRevision++;
       setState(() {
         _loading = true;
+        _loadingMore = false;
+        _loadMoreFailed = false;
         _error = null;
-        _page = 1;
       });
     }
+    // A pull-to-refresh replaces the list, including any outstanding page.
+    final revision = _refreshRevision;
     try {
       final api = context.read<HgApi>();
       final nextPage = reset ? 1 : _page + 1;
@@ -216,7 +222,7 @@ class _PostsFeedPaneState extends State<_PostsFeedPane> {
         2 => await api.postsByTag('黄果原创', page: nextPage, size: 24),
         _ => await api.posts(page: nextPage, size: 24),
       };
-      if (!mounted) return;
+      if (!mounted || revision != _refreshRevision) return;
       setState(() {
         _items = reset
             ? page.items
@@ -231,9 +237,17 @@ class _PostsFeedPaneState extends State<_PostsFeedPane> {
       });
       unawaited(_warmPostDetails(api, page.items));
     } catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (mounted && revision == _refreshRevision) {
+        setState(() {
+          if (reset) {
+            _error = error;
+          } else {
+            _loadMoreFailed = true;
+          }
+        });
+      }
     } finally {
-      if (mounted) {
+      if (mounted && revision == _refreshRevision) {
         setState(() {
           _loading = false;
           _loadingMore = false;
@@ -256,9 +270,13 @@ class _PostsFeedPaneState extends State<_PostsFeedPane> {
     }
   }
 
-  Future<void> _loadMore() async {
+  Future<void> _loadMore({bool retry = false}) async {
     if (_loading || _loadingMore || _page >= _pages) return;
-    setState(() => _loadingMore = true);
+    if (_loadMoreFailed && !retry) return;
+    setState(() {
+      _loadingMore = true;
+      _loadMoreFailed = false;
+    });
     await _load(reset: false);
   }
 
@@ -320,6 +338,11 @@ class _PostsFeedPaneState extends State<_PostsFeedPane> {
                         height: 20,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
+                    )
+                  : _loadMoreFailed
+                  ? TextButton(
+                      onPressed: () => _loadMore(retry: true),
+                      child: const Text('后续文章加载失败，重试'),
                     )
                   : const SizedBox(height: 30),
             ),
