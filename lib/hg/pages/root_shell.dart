@@ -67,6 +67,7 @@ class _RootShellState extends State<RootShell>
   ModalRoute<dynamic>? _route;
   bool _sessionExpiredSheetScheduled = false;
   bool _announcementSheetOpen = false;
+  final Set<String> _dismissedAnnouncementIds = {};
   bool _startupChecksRunning = false;
   String? _pendingAnnouncementId;
   final Set<(int, bool)> _openNotificationDramas = {};
@@ -213,41 +214,47 @@ class _RootShellState extends State<RootShell>
   }
 
   Future<void> _maybeShowAnnouncement({String? requestedId}) async {
-    if (!mounted || _announcementSheetOpen) {
-      if (requestedId != null) _pendingAnnouncementId = requestedId;
-      return;
-    }
-    if (_startupChecksRunning) {
+    if (!mounted) return;
+    if (_announcementSheetOpen || _startupChecksRunning) {
       if (requestedId != null) _pendingAnnouncementId = requestedId;
       return;
     }
     final controller = context.read<HgAnnouncementController>();
     await controller.bootstrap();
-    final announcement = requestedId == null
-        ? controller.nextEligible
-        : controller.announcementById(requestedId);
-    if (announcement == null || !mounted) return;
-    if (ModalRoute.of(context)?.isCurrent != true) {
-      _pendingAnnouncementId = announcement.id;
+    if (!mounted) return;
+    if (_announcementSheetOpen || ModalRoute.of(context)?.isCurrent != true) {
+      // Recompute automatic notices on return; only explicit taps need queuing.
+      if (requestedId != null) _pendingAnnouncementId = requestedId;
       return;
     }
+    final announcement = requestedId == null
+        ? controller.nextEligibleIgnoring(_dismissedAnnouncementIds)
+        : controller.announcementById(requestedId);
+    if (announcement == null) return;
 
     _announcementSheetOpen = true;
-    final handled =
-        controller.isAcknowledged(announcement.id) ||
-        controller.isSnoozed(announcement.id);
-    final decision = await showHgAnnouncementSheet(
-      context,
-      announcement,
-      handled: handled,
-    );
-    if (decision == HgAnnouncementDecision.today) {
-      await controller.snoozeToday(announcement.id);
-    } else if (decision == HgAnnouncementDecision.acknowledge ||
-        (decision == null && !handled)) {
-      await controller.acknowledge(announcement.id);
+    try {
+      final handled =
+          controller.isAcknowledged(announcement.id) ||
+          controller.isSnoozed(announcement.id);
+      final decision = await showHgAnnouncementSheet(
+        context,
+        announcement,
+        handled: handled,
+      );
+      if (!mounted) return;
+      if (decision == HgAnnouncementDecision.today) {
+        await controller.snoozeToday(announcement.id);
+      } else if (decision == HgAnnouncementDecision.acknowledge) {
+        await controller.acknowledge(announcement.id);
+      } else if (!handled) {
+        // A back gesture or tap outside closes this popup, not the unread
+        // announcement. Keep that dismissal only for this app session.
+        _dismissedAnnouncementIds.add(announcement.id);
+      }
+    } finally {
+      _announcementSheetOpen = false;
     }
-    _announcementSheetOpen = false;
   }
 
   Future<void> _handleNotificationPayload(String payload) async {
@@ -278,7 +285,6 @@ class _RootShellState extends State<RootShell>
       );
       return;
     }
-    _pendingAnnouncementId = id;
     await _maybeShowAnnouncement(requestedId: id);
   }
 

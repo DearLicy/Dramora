@@ -69,9 +69,12 @@ class HgAnnouncementController extends ChangeNotifier {
 
   int get unreadCount => unreadAnnouncements.length;
 
-  HgAnnouncement? get nextEligible {
+  HgAnnouncement? get nextEligible => nextEligibleIgnoring(const {});
+
+  HgAnnouncement? nextEligibleIgnoring(Set<String> dismissedIds) {
     final now = DateTime.now().toUtc();
     for (final announcement in _feed.announcements) {
+      if (dismissedIds.contains(announcement.id)) continue;
       if (!announcement.isActiveAt(now)) continue;
       if (_acknowledged.contains(announcement.id)) continue;
       final snoozedUntil = _snoozedUntil[announcement.id];
