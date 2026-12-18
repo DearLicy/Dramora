@@ -52,7 +52,9 @@ class DramaDetailPage extends StatefulWidget {
 
 class _DramaDetailPageState extends State<DramaDetailPage> {
   HgVideoDetail? _detail;
+  HgVideoDetail? _cachedDetail;
   bool _loading = true;
+  bool _historyReady = false;
   bool _descriptionExpanded = false;
   HgPlaylistItem? _history;
   Object? _error;
@@ -61,6 +63,10 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
   @override
   void initState() {
     super.initState();
+    final task = widget.downloadTask;
+    if (task != null && task.episodes.isNotEmpty) {
+      _cachedDetail = _offlineDetail(task);
+    }
     _load();
   }
 
@@ -68,23 +74,20 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
     setState(() {
       _loading = true;
       _error = null;
+      _detail ??= _cachedDetail;
     });
-    final offlineTask = widget.downloadTask;
-    if (_detail == null && offlineTask != null) {
-      _detail = _offlineDetail(offlineTask);
-    }
+    // The saved position is independent of the network metadata.
+    final history = _loadLocalHistory();
     try {
       final detail = await context.read<HgApi>().video(widget.videoId);
       if (mounted) {
-        setState(() {
-          _detail = detail;
-        });
+        setState(() => _detail = detail);
       }
     } catch (error) {
       if (mounted) {
-        if (offlineTask != null) {
+        if (_cachedDetail != null) {
           setState(() {
-            _detail = _offlineDetail(offlineTask);
+            _detail = _cachedDetail;
             _error = null;
           });
         } else {
@@ -92,18 +95,20 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
         }
       }
     } finally {
-      if (mounted) {
-        // Playback history lives on this device, even when metadata is offline.
-        final history = await HgLocalHistory.find(
-          widget.videoId,
-        ).catchError((Object _) => null);
-        if (mounted) {
-          setState(() {
-            _history = history;
-            _loading = false;
-          });
-        }
-      }
+      await history;
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadLocalHistory() async {
+    final history = await HgLocalHistory.find(
+      widget.videoId,
+    ).catchError((Object _) => null);
+    if (mounted) {
+      setState(() {
+        _history = history;
+        _historyReady = true;
+      });
     }
   }
 
@@ -131,6 +136,7 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
 
   Future<void> _play([int? episode]) async {
     HapticFeedback.selectionClick();
+    final detail = _detail;
     final ids = widget.feedIds.isEmpty ? [widget.videoId] : widget.feedIds;
     final safeIndex = ids.indexOf(widget.videoId);
     await Navigator.of(context).push(
@@ -140,13 +146,13 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
           startIndex: safeIndex >= 0 ? safeIndex : widget.feedIndex,
           initialEpisode: episode,
           initialPositionMs: episode == null ? null : 0,
-          title: _detail?.title ?? widget.preloaded?.title ?? '沉浸剧场',
+          initialCachedDetail: identical(detail, _cachedDetail) ? detail : null,
+          title: detail?.title ?? widget.preloaded?.title ?? '沉浸剧场',
         ),
       ),
     );
     if (!mounted) return;
-    final history = await HgLocalHistory.find(widget.videoId);
-    if (mounted) setState(() => _history = history);
+    await _loadLocalHistory();
   }
 
   Future<void> _showMoreMenu() async {
@@ -376,7 +382,12 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
               Expanded(
                 child: FilledButton.icon(
                   key: const ValueKey('hg-detail-play'),
-                  onPressed: _loading || detail == null ? null : _play,
+                  onPressed:
+                      !_historyReady ||
+                          detail == null ||
+                          (_loading && !identical(detail, _cachedDetail))
+                      ? null
+                      : _play,
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(0, 50),
                     backgroundColor: HgColors.orange,

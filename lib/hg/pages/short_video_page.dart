@@ -41,6 +41,7 @@ class ShortVideoPage extends StatefulWidget {
     this.startIndex = 0,
     this.initialEpisode,
     this.initialPositionMs,
+    this.initialCachedDetail,
     this.title = '沉浸剧场',
   });
 
@@ -48,6 +49,7 @@ class ShortVideoPage extends StatefulWidget {
   final int startIndex;
   final int? initialEpisode;
   final int? initialPositionMs;
+  final HgVideoDetail? initialCachedDetail;
   final String title;
 
   @override
@@ -152,14 +154,24 @@ class _ShortVideoPageState extends State<ShortVideoPage>
       final videoId = widget.videoIds[_startDramaIndex];
       final api = context.read<HgApi>();
       final downloads = context.read<HgDownloadManager>();
+      final cachedDetail = widget.initialCachedDetail;
+      final useCachedDetail =
+          cachedDetail != null &&
+          cachedDetail.id == videoId &&
+          cachedDetail.episodes.isNotEmpty;
       HgVideoDetail detail;
-      try {
-        detail = await api.video(videoId);
-      } catch (error) {
-        await downloads.restore();
-        final cached = downloads.taskFor(videoId);
-        if (cached == null || cached.episodes.isEmpty) rethrow;
-        detail = _offlineDetail(cached);
+      if (useCachedDetail) {
+        // The downloads entry already knows which episodes are on disk.
+        detail = cachedDetail;
+      } else {
+        try {
+          detail = await api.video(videoId);
+        } catch (error) {
+          await downloads.restore();
+          final cached = downloads.taskFor(videoId);
+          if (cached == null || cached.episodes.isEmpty) rethrow;
+          detail = _offlineDetail(cached);
+        }
       }
       final episodes = _episodesOf(detail);
       final history = await HgLocalHistory.find(detail.id);
@@ -207,12 +219,11 @@ class _ShortVideoPageState extends State<ShortVideoPage>
           _pageController.jumpToPage(initialIndex);
         }
       });
-      unawaited(
-        context.read<HgApi>().prefetchPlaybackAround(
-          detail,
-          episodes[initialIndex].number,
-        ),
-      );
+      if (!useCachedDetail) {
+        unawaited(
+          api.prefetchPlaybackAround(detail, episodes[initialIndex].number),
+        );
+      }
       unawaited(_ensureNextDrama());
     } catch (error) {
       if (mounted) {

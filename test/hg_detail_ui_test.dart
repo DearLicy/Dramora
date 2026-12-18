@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
@@ -5,6 +7,8 @@ import 'package:guomu/hg/auth/app_controllers.dart';
 import 'package:guomu/hg/models/hg_models.dart';
 import 'package:guomu/hg/models/hg_download_models.dart';
 import 'package:guomu/hg/pages/detail_page.dart';
+import 'package:guomu/hg/pages/downloads_page.dart';
+import 'package:guomu/hg/pages/short_video_page.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
 import 'package:guomu/hg/utils/hg_download_manager.dart';
 import 'package:guomu/hg/utils/hg_local_history.dart';
@@ -35,7 +39,118 @@ class _OfflineDetailApi extends HgApi {
   }
 }
 
+class _SlowDetailApi extends _DetailApi {
+  final pending = Completer<HgVideoDetail>();
+  final reads = <int>[];
+  int playbackRequests = 0;
+
+  @override
+  Future<HgVideoDetail> video(int id) {
+    reads.add(id);
+    return pending.future;
+  }
+
+  @override
+  Future<HgPlayInfo> playback(int videoId, int episode) async {
+    playbackRequests++;
+    throw const HgApiException('模拟没有网络');
+  }
+}
+
+class _CachedEpisodeRequests extends HgDownloadManager {
+  _CachedEpisodeRequests(super.api, super.prefs, this.task);
+
+  final HgDownloadTask task;
+  final requested = <(int, int)>[];
+  final pending = Completer<String?>();
+
+  @override
+  List<HgDownloadTask> get tasks => [task];
+
+  @override
+  Future<String?> localPlaylist(int videoId, int episode) {
+    requested.add((videoId, episode));
+    // Test routing to the cached episode, not platform media decoding.
+    return pending.future;
+  }
+}
+
 void main() {
+  testWidgets(
+    'downloads can resume a cached episode while metadata is pending',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      HgLocalHistory.resetQueueForTesting();
+      final api = _SlowDetailApi();
+      const task = HgDownloadTask(
+        videoId: 19,
+        title: '慢网中可续看的离线短剧',
+        cover: '',
+        state: '部分缓存',
+        totalEpisodes: 6,
+        episodes: {
+          4: HgDownloadedEpisode(
+            number: 4,
+            directory: 'synthetic',
+            manifestPath: 'synthetic/index.m3u8',
+            bytes: 10,
+            updatedAt: '',
+          ),
+        },
+      );
+      await HgLocalHistory.save(
+        videoId: task.videoId,
+        title: task.title,
+        cover: '',
+        episode: 4,
+        totalEpisodes: 6,
+        positionMs: 13000,
+      );
+      final downloads = _CachedEpisodeRequests(api, prefs, task);
+      addTearDown(downloads.dispose);
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<HgApi>.value(value: api),
+            ChangeNotifierProvider(create: (_) => AuthController(api, prefs)),
+            ChangeNotifierProvider<HgDownloadManager>.value(value: downloads),
+          ],
+          child: MaterialApp(
+            theme: buildHgTheme(Brightness.light),
+            home: const DownloadsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(task.title).last);
+      await tester.pumpAndSettle();
+      expect(find.byType(DramaDetailPage), findsOneWidget);
+      expect(api.reads, [task.videoId]);
+      expect(api.pending.isCompleted, isFalse);
+      final play = find.byKey(const ValueKey('hg-detail-play'));
+      expect(tester.widget<FilledButton>(play).onPressed, isNotNull);
+      expect(find.text('继续观看 · 第 4 集'), findsOneWidget);
+
+      await tester.tap(play);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 360));
+      expect(find.byType(ShortVideoPage), findsOneWidget);
+      expect(downloads.requested, [(task.videoId, 4)]);
+      expect(api.reads, [task.videoId]);
+      expect(api.pending.isCompleted, isFalse);
+      expect(api.playbackRequests, 0);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('detail action dock fits a narrow phone without overflow', (
     tester,
   ) async {
