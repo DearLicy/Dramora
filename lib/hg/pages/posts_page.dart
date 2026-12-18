@@ -833,6 +833,7 @@ class _ArticleBody extends StatelessWidget {
     final palette = Theme.of(context).colorScheme;
     final blocks = _parseArticleBlocks(detail.content);
     final videoCount = blocks.whereType<_ArticleVideoBlock>().length;
+    final adjacentPosts = _adjacentPosts(adjacent);
     final authoredDate = detail.post.createdAt.isNotEmpty
         ? detail.post.createdAt
         : detail.post.createdAt;
@@ -966,8 +967,7 @@ class _ArticleBody extends StatelessWidget {
             child: HgArticleVideo(url: url),
           ),
         const SizedBox(height: 8),
-        if (_adjacentPosts(adjacent).isNotEmpty)
-          _AdjacentPosts(posts: _adjacentPosts(adjacent)),
+        if (adjacentPosts.isNotEmpty) _AdjacentPosts(posts: adjacentPosts),
         if (related.isNotEmpty ||
             relatedState != _RelatedPostsState.normal) ...[
           const SizedBox(height: 20),
@@ -1054,13 +1054,13 @@ class _ArticleBody extends StatelessWidget {
     return HgArticleVideo(key: ValueKey(url), url: url);
   }
 
-  List<HgPost> _adjacentPosts(HgPostAdjacent? value) {
-    if (value == null) return const [];
-    return [
-      if (value.previous != null) value.previous!,
-      if (value.next != null) value.next!,
-    ];
-  }
+  List<({String direction, HgPost post})> _adjacentPosts(
+    HgPostAdjacent? value,
+  ) => [
+    if (value?.previous case final previous?)
+      (direction: '上一篇', post: previous),
+    if (value?.next case final next?) (direction: '下一篇', post: next),
+  ];
 }
 
 class _PostActionBar extends StatelessWidget {
@@ -1260,12 +1260,12 @@ class _ImageViewer extends StatelessWidget {
 class _AdjacentPosts extends StatelessWidget {
   const _AdjacentPosts({required this.posts});
 
-  final List<HgPost> posts;
+  final List<({String direction, HgPost post})> posts;
 
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 10),
         Text(
@@ -1277,49 +1277,58 @@ class _AdjacentPosts extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 11),
-        ...posts.map(
-          (post) => GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => Navigator.of(context).pushReplacement(
-              MaterialPageRoute<void>(
-                builder: (_) => PostDetailPage(postId: post.id),
-              ),
-            ),
-            child: Container(
-              width: double.infinity,
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: context.hgSurfaceMuted,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '上一篇 / 下一篇',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 10,
-                    ),
+        for (final (:direction, :post) in posts)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: MergeSemantics(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).pushReplacement(
+                  MaterialPageRoute<void>(
+                    builder: (_) => PostDetailPage(postId: post.id),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    post.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: context.hgOnSurface,
-                      fontSize: 13,
-                      height: 1.45,
-                      fontWeight: FontWeight.w600,
-                    ),
+                ),
+                style: TextButton.styleFrom(
+                  backgroundColor: context.hgSurfaceMuted,
+                  foregroundColor: context.hgOnSurface,
+                  alignment: AlignmentDirectional.centerStart,
+                  padding: const EdgeInsets.all(12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
                   ),
-                ],
+                ),
+                child: Semantics(
+                  excludeSemantics: true,
+                  label: post.title.isEmpty
+                      ? direction
+                      : '$direction：${post.title}',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        direction,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontSize: 10,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        post.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: context.hgOnSurface,
+                          fontSize: 13,
+                          height: 1.45,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
-        ),
       ],
     );
   }

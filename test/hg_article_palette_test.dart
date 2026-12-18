@@ -92,9 +92,18 @@ void main() {
       ]) {
         expectReadable(text, background);
       }
-      for (final text in ['#测试题材', _previous.title, '上一篇 / 下一篇']) {
-        expectReadable(text, palette.surfaceContainer);
-      }
+      expectReadable('#测试题材', palette.surfaceContainer);
+      final adjacentButton = tester.widget<TextButton>(
+        find.ancestor(
+          of: find.text(_previous.title),
+          matching: find.byType(TextButton),
+        ),
+      );
+      final adjacentBackground = adjacentButton.style!.backgroundColor!.resolve(
+        {},
+      )!;
+      expectReadable(_previous.title, adjacentBackground);
+      expectReadable('上一篇', adjacentBackground);
       expect(tester.takeException(), isNull);
     });
   }

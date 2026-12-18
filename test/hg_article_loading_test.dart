@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/models/hg_models.dart';
@@ -12,6 +14,7 @@ import 'package:provider/provider.dart';
 const _post = HgPost(id: 24, title: '合成社区文章', cover: '');
 const _previous = HgPost(id: 23, title: '上一篇合成文章', cover: '');
 const _related = HgPost(id: 25, title: '相关合成文章', cover: '');
+const _next = HgPost(id: 26, title: '之后的合成文章', cover: '');
 const _paragraph = '正文已经加载，应当立即可读。';
 const _lastParagraph = '这是正文末段，点击重试也不应该跳走。';
 const _feedPage = HgPage(
@@ -64,7 +67,12 @@ class _ArticleApi extends HgApi {
         ? '<p>用来滚动的合成正文段落。</p>' * 19 + '<p>$_lastParagraph</p>'
         : '';
     return HgPostDetail(
-      post: id == _related.id ? _related : _post,
+      post: switch (id) {
+        23 => _previous,
+        25 => _related,
+        26 => _next,
+        _ => _post,
+      },
       content: '<p>$_paragraph</p>$extra${hasVideo ? '<video></video>' : ''}',
     );
   }
@@ -121,6 +129,75 @@ Future<void> _openArticle(
 }
 
 void main() {
+  for (final hasPrevious in [true, false]) {
+    testWidgets(
+      hasPrevious
+          ? 'Tab and Enter open the next article without mistaking the previous one'
+          : 'an article with only a next neighbor still announces it as next',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          final api = _ArticleApi();
+          await _openArticle(tester, api, viaFeed: true);
+          api.adjacent.complete(
+            HgPostAdjacent(
+              previous: hasPrevious ? _previous : null,
+              next: _next,
+            ),
+          );
+          api.related.complete(_emptyPage);
+          await tester.pumpAndSettle();
+          expect(find.text(_paragraph), findsOneWidget);
+          expect(find.text(_next.title).hitTestable(), findsOneWidget);
+
+          final next = find.bySemanticsLabel('下一篇：之后的合成文章');
+          final previous = find.bySemanticsLabel('上一篇：上一篇合成文章');
+          var reachedNext = false;
+          for (var i = 0; i < 16; i++) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pumpAndSettle();
+            if (next.evaluate().isNotEmpty &&
+                tester
+                    .getSemantics(next)
+                    .getSemanticsData()
+                    .flagsCollection
+                    .isFocused) {
+              reachedNext = true;
+              break;
+            }
+          }
+          expect(reachedNext, isTrue, reason: '文章里的下一篇必须有明确名称且可用 Tab 到达');
+          expect(next, findsOneWidget);
+          expect(previous, hasPrevious ? findsOneWidget : findsNothing);
+          final button = tester.getSemantics(next).getSemanticsData();
+          expect(button.flagsCollection.isButton, isTrue);
+          expect(button.hasAction(SemanticsAction.tap), isTrue);
+          expect(find.text('下一篇'), findsOneWidget);
+          expect(find.text('上一篇'), hasPrevious ? findsOneWidget : findsNothing);
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<PostDetailPage>(find.byType(PostDetailPage)).postId,
+            26,
+          );
+          expect(api.calls, contains('post:26'));
+          expect(api.calls, isNot(contains('post:23')));
+          expect(find.text(_next.title), findsOneWidget);
+          await tester.tap(
+            find.byIcon(Icons.arrow_back_ios_new_rounded).hitTestable(),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(PostsPage), findsOneWidget);
+          expect(find.text(_post.title).hitTestable(), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  }
+
   testWidgets('community related retry restores only that section in place', (
     tester,
   ) async {
