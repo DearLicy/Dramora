@@ -183,14 +183,22 @@ class MyMessagesPage extends StatefulWidget {
 }
 
 class _MyMessagesPageState extends State<MyMessagesPage> {
+  static const _pageSize = 50;
+
   List<HgUserMessage> _items = const [];
   bool _loading = true;
+  bool _loadingOlder = false;
+  bool _olderFailed = false;
+  int _page = 1;
+  int _pages = 1;
+  int _listRevision = 0;
   bool _markingAll = false;
   bool _messageSheetOpen = false;
   final Set<int> _reading = {};
   Object? _error;
 
   int get _unread => _items.where((item) => !item.isRead).length;
+  bool get _hasOlder => _page < _pages;
 
   @override
   void initState() {
@@ -199,19 +207,90 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
   }
 
   Future<void> _load() async {
+    final revision = ++_listRevision;
     setState(() {
       _loading = true;
+      _loadingOlder = false;
+      _olderFailed = false;
       _error = null;
     });
     try {
-      final page = await context.read<HgApi>().myMessages(size: 50);
-      if (mounted) setState(() => _items = page.items);
+      final response = await context.read<HgApi>().myMessages(size: _pageSize);
+      if (!mounted || revision != _listRevision) return;
+      setState(() {
+        _items = response.items;
+        _page = response.pagination.page;
+        _pages = response.pagination.pages;
+      });
     } catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (mounted && revision == _listRevision) {
+        setState(() => _error = error);
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && revision == _listRevision) {
+        setState(() => _loading = false);
+      }
     }
   }
+
+  Future<void> _loadOlder() async {
+    if (_loading || _loadingOlder || !_hasOlder) return;
+    final revision = _listRevision;
+    final next = _page + 1;
+    setState(() {
+      _loadingOlder = true;
+      _olderFailed = false;
+    });
+    try {
+      final response = await context.read<HgApi>().myMessages(
+        page: next,
+        size: _pageSize,
+      );
+      if (!mounted || revision != _listRevision) return;
+      final seen = _items.map((message) => message.id).toSet();
+      setState(() {
+        _items = [
+          ..._items,
+          ...response.items.where((message) => seen.add(message.id)),
+        ];
+        _page = response.pagination.page < next
+            ? next
+            : response.pagination.page;
+        _pages = response.pagination.pages;
+      });
+    } catch (_) {
+      if (mounted && revision == _listRevision) {
+        setState(() => _olderFailed = true);
+      }
+    } finally {
+      if (mounted && revision == _listRevision) {
+        setState(() => _loadingOlder = false);
+      }
+    }
+  }
+
+  Widget _olderFooter(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: Column(
+      children: [
+        if (_olderFailed)
+          Semantics(
+            liveRegion: true,
+            child: Text('暂时无法加载更早消息', style: TextStyle(color: context.hgMuted)),
+          ),
+        TextButton(
+          onPressed: _loadingOlder ? null : _loadOlder,
+          child: Text(
+            _loadingOlder
+                ? '正在加载…'
+                : _olderFailed
+                ? '重试加载'
+                : '加载更早消息',
+          ),
+        ),
+      ],
+    ),
+  );
 
   Future<void> _markRead(
     HgUserMessage message, {
@@ -383,9 +462,10 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
                   parent: BouncingScrollPhysics(),
                 ),
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
-                itemCount: _items.length,
+                itemCount: _items.length + (_hasOlder ? 1 : 0),
                 separatorBuilder: (_, _) => const SizedBox(height: 9),
                 itemBuilder: (context, index) {
+                  if (index == _items.length) return _olderFooter(context);
                   final message = _items[index];
                   return Material(
                     color: context.hgSurface,
