@@ -801,7 +801,8 @@ class _HomeHeroCarouselState extends State<HomeHeroCarousel> {
   Timer? _timer;
   late int _absolutePage;
   int _index = 0;
-  bool _tickerEnabled = false;
+  bool _autoAdvanceEnabled = false;
+  bool _autoAnimating = false;
   bool _userScrolling = false;
   bool _disposed = false;
 
@@ -822,35 +823,60 @@ class _HomeHeroCarouselState extends State<HomeHeroCarousel> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final enabled = TickerMode.of(context);
-    if (enabled == _tickerEnabled) return;
-    _tickerEnabled = enabled;
+    final enabled =
+        TickerMode.of(context) && !MediaQuery.disableAnimationsOf(context);
+    if (enabled == _autoAdvanceEnabled) return;
+    _autoAdvanceEnabled = enabled;
     if (enabled) {
       _scheduleNext();
     } else {
       _timer?.cancel();
+      if (_autoAnimating) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              !_autoAdvanceEnabled &&
+              _autoAnimating &&
+              !_userScrolling &&
+              _controller.hasClients) {
+            _controller.jumpToPage(_absolutePage);
+          }
+        });
+      }
     }
   }
 
   void _scheduleNext() {
     _timer?.cancel();
-    if (_disposed || !_tickerEnabled || _userScrolling || _loopCount <= 1) {
+    if (_disposed ||
+        !_autoAdvanceEnabled ||
+        _userScrolling ||
+        _loopCount <= 1) {
       return;
     }
     _timer = Timer(const Duration(seconds: 5), _advance);
   }
 
   Future<void> _advance() async {
-    if (_disposed || !mounted || !_tickerEnabled || !_controller.hasClients) {
+    if (_disposed ||
+        !mounted ||
+        !_autoAdvanceEnabled ||
+        _userScrolling ||
+        _loopCount <= 1 ||
+        !_controller.hasClients) {
       _scheduleNext();
       return;
     }
-    await _controller.animateToPage(
-      _absolutePage + 1,
-      duration: const Duration(milliseconds: 520),
-      curve: Curves.easeOutCubic,
-    );
-    if (!_disposed && mounted) _scheduleNext();
+    _autoAnimating = true;
+    try {
+      await _controller.animateToPage(
+        _absolutePage + 1,
+        duration: const Duration(milliseconds: 520),
+        curve: Curves.easeOutCubic,
+      );
+    } finally {
+      _autoAnimating = false;
+      if (!_disposed && mounted) _scheduleNext();
+    }
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
@@ -912,7 +938,9 @@ class _HomeHeroCarouselState extends State<HomeHeroCarousel> {
           children: List.generate(
             _loopCount,
             (index) => AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
               width: index == _index ? 18 : 5,
               height: 5,
