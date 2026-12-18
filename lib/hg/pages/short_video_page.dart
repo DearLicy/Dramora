@@ -65,6 +65,7 @@ class _ShortVideoPageState extends State<ShortVideoPage>
   int _startDramaIndex = 0;
   int _lastLoadedDramaIndex = 0;
   int _currentPage = 0;
+  int _playbackNavigationRevision = 0;
   int _currentPositionMs = 0;
   int _currentDurationMs = 0;
   bool _loading = true;
@@ -322,6 +323,7 @@ class _ShortVideoPageState extends State<ShortVideoPage>
   }
 
   void _onPageChanged(int index) {
+    _invalidatePendingAutoplay();
     HapticFeedback.selectionClick();
     unawaited(_saveCurrentProgress());
     setState(() {
@@ -401,11 +403,17 @@ class _ShortVideoPageState extends State<ShortVideoPage>
     );
   }
 
-  Future<void> _playNext() async {
-    final endedPage = _currentPage;
+  void _invalidatePendingAutoplay() => _playbackNavigationRevision++;
+
+  Future<void> _playNext(int endedPage) async {
+    if (_currentPage != endedPage) return;
+    final navigation = _playbackNavigationRevision;
     if (endedPage >= _entries.length - 1) await _ensureNextDrama();
     if (!mounted ||
         !_pageController.hasClients ||
+        // Prefetch can settle after explicit navigation, including after
+        // returning to the same episode from a separate detail route.
+        navigation != _playbackNavigationRevision ||
         _currentPage != endedPage ||
         endedPage >= _entries.length - 1) {
       return;
@@ -460,6 +468,7 @@ class _ShortVideoPageState extends State<ShortVideoPage>
           entry.episode.number == selected,
     );
     if (target < 0) return;
+    _invalidatePendingAutoplay();
     // A chosen episode is a direct destination. Scrolling across dozens of pages
     // starts their players and writes intermediate episodes into watch history.
     _pageController.jumpToPage(target);
@@ -575,6 +584,7 @@ class _ShortVideoPageState extends State<ShortVideoPage>
                         onShowChrome: _showChrome,
                         onHideChrome: _cleanScreen,
                         onOpenEpisodes: _openEpisodesSheet,
+                        onDetailOpening: _invalidatePendingAutoplay,
                         onOpenDetail: _openCurrentDetail,
                         onSpeedLockChanged: (value) {
                           if (mounted) setState(() => _speedLocked = value);
@@ -583,7 +593,7 @@ class _ShortVideoPageState extends State<ShortVideoPage>
                             _handleProgress(entry, position, duration),
                         onPlaybackStateChanged: (playing) =>
                             _onEpisodePlaybackChanged(index, playing),
-                        onEnded: _playNext,
+                        onEnded: () => _playNext(index),
                       );
                     },
                   ),
@@ -752,6 +762,7 @@ class _EpisodePlayer extends StatefulWidget {
     required this.onShowChrome,
     required this.onHideChrome,
     required this.onOpenEpisodes,
+    required this.onDetailOpening,
     required this.onOpenDetail,
     required this.onSpeedLockChanged,
     required this.onProgress,
@@ -774,6 +785,7 @@ class _EpisodePlayer extends StatefulWidget {
   final VoidCallback onShowChrome;
   final VoidCallback onHideChrome;
   final Future<void> Function() onOpenEpisodes;
+  final VoidCallback onDetailOpening;
   final Future<void> Function() onOpenDetail;
   final ValueChanged<bool> onSpeedLockChanged;
   final void Function(Duration position, Duration duration) onProgress;
@@ -998,6 +1010,8 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
     final controller = _controller;
     final resume = _initializing || controller?.isPlaying == true;
     _detailOpen = true;
+    // Cancel an earlier auto-advance before waiting on the player to pause.
+    widget.onDetailOpening();
     _chromeTimer?.cancel();
     try {
       // Unlike player overlays, detail is a separate page with its own play

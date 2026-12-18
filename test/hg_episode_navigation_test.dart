@@ -439,6 +439,70 @@ void main() {
     },
   );
 
+  for (final returnFirst in [false, true]) {
+    testWidgets(
+      'autoplay pending before opening details cannot play the next drama ${returnFirst ? 'after return' : 'behind details'}',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        HgLocalHistory.resetQueueForTesting();
+        final nextDetail = Completer<HgVideoDetail>();
+        api.videoDetails[1] = Future.value(_detail(numbers: [1]));
+        api.videoDetails[2] = nextDetail.future;
+        await tester.pumpWidget(host(const ShortVideoPage(videoIds: [1, 2])));
+        await _frames(tester);
+        expect(api.videoRequests, [1, 2]);
+        final finale = platform.active;
+        platform.events[finale]!.add(
+          VideoEvent(eventType: VideoEventType.completed),
+        );
+        await _frames(tester, 2);
+        expect(nextDetail.isCompleted, isFalse);
+        expect(api.requests, [1]);
+
+        await tester.tap(
+          find.byKey(const ValueKey('hg-player-title-detail-1-1')),
+        );
+        // Exercise both a result during the detail transition and one after
+        // the user has fully returned to the original player.
+        await _frames(tester, returnFirst ? 12 : 6);
+        expect(find.byType(DramaDetailPage), findsOneWidget);
+        expect(platform.playing.values, everyElement(isFalse));
+        final detailBack = find.descendant(
+          of: find.byType(DramaDetailPage),
+          matching: find.byIcon(Icons.arrow_back_ios_new_rounded),
+        );
+        if (returnFirst) {
+          await tester.tap(detailBack);
+          await _frames(tester);
+          expect(find.byType(DramaDetailPage), findsNothing);
+        }
+
+        nextDetail.complete(_detail(id: 2, numbers: [2]));
+        await _frames(tester, 24);
+        expect(
+          platform.playing.entries
+              .where((p) => p.value)
+              .map((p) => platform.episodes[p.key]),
+          isNot(contains(2)),
+        );
+        expect(await HgLocalHistory.find(2), isNull);
+        if (!returnFirst) {
+          expect(find.byType(DramaDetailPage), findsOneWidget);
+          await tester.tap(detailBack);
+          await _frames(tester);
+        }
+        expect(find.byType(DramaDetailPage), findsNothing);
+        expect((await HgLocalHistory.find(1))?.lastEpisode, 1);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await _frames(tester, 2);
+      },
+    );
+  }
+
   testWidgets(
     'a pending horizontal seek never resumes an episode after it has been swiped away',
     (tester) async {
