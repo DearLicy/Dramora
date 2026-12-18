@@ -392,7 +392,10 @@ class _RootShellState extends State<RootShell>
                 enabled: index == _index,
                 child: ExcludeSemantics(
                   excluding: index != _index,
-                  child: _pages[index],
+                  child: switch (_pages[index]) {
+                    ProfilePage() => ProfilePage(active: index == _index),
+                    final page => page,
+                  },
                 ),
               )
             : const SizedBox.shrink(),

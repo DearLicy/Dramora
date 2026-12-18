@@ -18,7 +18,9 @@ import 'settings_page.dart';
 import 'user_activity_pages.dart';
 
 class ProfilePage extends StatefulWidget {
-  const ProfilePage({super.key});
+  const ProfilePage({super.key, this.active = true});
+
+  final bool active;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -40,6 +42,19 @@ class _ProfilePageState extends State<ProfilePage> {
       _load();
       _loadUnreadMessages();
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfilePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The root keeps this page mounted even while playback elsewhere updates
+    // local history. Refresh just that visible list when the tab reopens.
+    if (!oldWidget.active &&
+        widget.active &&
+        _tab == 1 &&
+        context.read<AuthController>().isLoggedIn) {
+      _load(force: true);
+    }
   }
 
   Future<void> _load({bool force = false}) async {
@@ -133,13 +148,17 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _selectTab(int index) async {
-    if (_tab == index) return;
+    final isHistory = index == 1;
+    if (_tab == index) {
+      if (isHistory) await _load(force: true);
+      return;
+    }
     setState(() {
       _tab = index;
       _loading = true;
       _error = null;
     });
-    await _load();
+    await _load(force: isHistory);
   }
 
   Future<void> _openFollows() async {

@@ -4,11 +4,15 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
+import 'package:guomu/hg/app_metadata.dart';
 import 'package:guomu/hg/auth/app_controllers.dart';
 import 'package:guomu/hg/models/hg_models.dart';
 import 'package:guomu/hg/pages/edit_profile_sheet.dart';
 import 'package:guomu/hg/pages/profile_page.dart';
+import 'package:guomu/hg/pages/root_shell.dart';
+import 'package:guomu/hg/services/hg_announcement_service.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
+import 'package:guomu/hg/utils/hg_download_manager.dart';
 import 'package:guomu/hg/utils/hg_format.dart';
 import 'package:guomu/hg/utils/hg_local_history.dart';
 import 'package:provider/provider.dart';
@@ -90,6 +94,94 @@ Future<void> _pumpProfile(
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 600));
 }
+
+class _HistoryShellApi extends _ProfileApi {
+  @override
+  Future<HgHomeData> home() async => const HgHomeData();
+
+  @override
+  Future<HgPage<HgVideoCard>> feed({
+    int page = 1,
+    int size = 20,
+    String sort = '',
+  }) async => HgPage.fromJson({'items': []}, HgVideoCard.fromJson);
+
+  @override
+  Future<HgPage<HgVideoCard>> homeRecommendationsPage({
+    int page = 1,
+    int size = 20,
+  }) async => HgPage.fromJson({'items': []}, HgVideoCard.fromJson);
+
+  @override
+  Future<List<HgRankItem>> rank(String kind) async => [];
+
+  @override
+  Future<HgPage<HgTopic>> topics({int page = 1, int size = 12}) async =>
+      HgPage.fromJson({'items': []}, HgTopic.fromJson);
+
+  @override
+  Future<List<HgVideoCategory>> videoCategories() async => [];
+}
+
+class _HistoryShellDownloads extends HgDownloadManager {
+  _HistoryShellDownloads(super.api, super.prefs);
+
+  @override
+  Future<void> checkForUpdates() async {}
+}
+
+Future<void> _mountHistoryShell(WidgetTester tester) async {
+  const emptyFeed =
+      '{"schema_version":1,"updated_at":"2020-01-01T00:00:00Z","announcements":[]}';
+  final now = DateTime.now().toIso8601String();
+  const user = HgUser(id: 42, username: 'synthetic', nickname: '合成测试账户');
+  SharedPreferences.setMockInitialValues({
+    'guomu.hg.token': 'synthetic-profile-history',
+    'guomu.hg.user': jsonEncode(user.toJson()),
+    'guomu.release.seen': HgAppMetadata.versionLabel,
+    'guomu.update.last_checked.v1': now,
+    'guomu.review.prompt.shown.v1': true,
+    HgAnnouncementController.cacheKey: emptyFeed,
+    HgAnnouncementController.lastCheckedKey: now,
+  });
+  HgLocalHistory.resetQueueForTesting();
+  final prefs = await SharedPreferences.getInstance();
+  final api = _HistoryShellApi();
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: [
+        Provider<HgApi>.value(value: api),
+        ChangeNotifierProvider(create: (_) => AuthController(api, prefs)),
+        ChangeNotifierProvider(create: (_) => SourceController(prefs)),
+        ChangeNotifierProvider<HgDownloadManager>(
+          create: (_) => _HistoryShellDownloads(api, prefs),
+        ),
+        ChangeNotifierProvider(
+          create: (_) =>
+              HgAnnouncementController(prefs, fetcher: (_) async => emptyFeed),
+        ),
+      ],
+      child: MaterialApp(
+        theme: buildHgTheme(Brightness.light),
+        home: const RootShell(),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 3));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _saveSampleProgress(int episode, int percent) =>
+    HgLocalHistory.save(
+      videoId: 51,
+      title: '历史进度回归短剧',
+      cover: '',
+      episode: episode,
+      totalEpisodes: 6,
+      positionMs: percent * 1000,
+      durationMs: 100000,
+    );
 
 void main() {
   for (final selectSwatch in [false, true]) {
@@ -190,6 +282,54 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('还没有观看记录'), findsOneWidget);
         expect(find.text('只在追剧列表中'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final leaveHistory in [false, true]) {
+    testWidgets(
+      'watch history refreshes after playback elsewhere ${leaveHistory ? 'when selected again' : 'on returning to profile'}',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 930);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await _mountHistoryShell(tester);
+        await _saveSampleProgress(1, 20);
+
+        final profile = find.byKey(const ValueKey('hg-nav-item-4'));
+        final home = find.byKey(const ValueKey('hg-nav-item-0'));
+        final history = find.text('历史');
+        await tester.tap(profile);
+        await tester.pumpAndSettle();
+        await tester.tap(history);
+        await tester.pumpAndSettle();
+        expect(find.text('看到 1/6 集'), findsOneWidget);
+        expect(find.text('20%'), findsOneWidget);
+
+        if (leaveHistory) {
+          await tester.ensureVisible(find.text('追剧'));
+          await tester.tap(find.text('追剧'));
+          await tester.pumpAndSettle();
+          expect(find.text('还没有追剧'), findsOneWidget);
+        }
+        await tester.tap(home);
+        await tester.pumpAndSettle();
+        // Represents a completed player progress write while Profile is hidden.
+        await _saveSampleProgress(3, 70);
+        expect((await HgLocalHistory.find(51))?.lastEpisode, 3);
+
+        await tester.tap(profile);
+        await tester.pumpAndSettle();
+        if (leaveHistory) {
+          await tester.ensureVisible(history);
+          await tester.tap(history);
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('看到 3/6 集'), findsOneWidget);
+        expect(find.text('70%'), findsOneWidget);
+        expect(find.text('看到 1/6 集'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
