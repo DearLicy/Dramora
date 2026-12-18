@@ -27,8 +27,17 @@ class MyFollowsPage extends StatefulWidget {
 class _MyFollowsPageState extends State<MyFollowsPage> {
   List<HgAuthor> _items = const [];
   final Set<int> _updating = {};
+  final Set<int> _removed = {};
   bool _loading = true;
+  bool _loadingMore = false;
+  bool _loadMoreFailed = false;
+  int _page = 1;
+  int _pages = 1;
+  int _revision = 0;
+  bool _boundaryChanged = false;
   Object? _error;
+
+  bool get _hasMore => _page < _pages;
 
   @override
   void initState() {
@@ -36,23 +45,81 @@ class _MyFollowsPageState extends State<MyFollowsPage> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool more = false}) async {
+    if (more &&
+        (_loading || _loadingMore || !_hasMore || _updating.isNotEmpty)) {
+      return;
+    }
+    final revision = more ? _revision : ++_revision;
+    final requested = more ? _page + 1 : 1;
     setState(() {
-      _loading = true;
-      _error = null;
+      if (more) {
+        _loadingMore = true;
+      } else {
+        _loading = true;
+        _loadingMore = false;
+        _error = null;
+      }
+      _loadMoreFailed = false;
     });
     try {
-      final page = await context.read<HgApi>().myFollows(size: 50);
-      if (mounted) setState(() => _items = page.items);
+      final api = context.read<HgApi>();
+      final List<HgAuthor> overlap;
+      final HgPage<HgAuthor> result;
+      var loadedPage = requested;
+      if (more && _boundaryChanged) {
+        // Unfollowing moves the offset of later pages. Read the previous
+        // boundary again so the first shifted author is not skipped.
+        final previous = await api.myFollows(page: requested - 1, size: 50);
+        if (!mounted || revision != _revision) return;
+        if (previous.pagination.pages < requested) {
+          result = previous;
+          loadedPage = requested - 1;
+          overlap = const [];
+        } else {
+          overlap = previous.items;
+          result = await api.myFollows(page: requested, size: 50);
+        }
+      } else {
+        overlap = const [];
+        result = await api.myFollows(page: requested, size: 50);
+      }
+      if (!mounted || revision != _revision) return;
+      setState(() {
+        final current = more ? _items : const <HgAuthor>[];
+        final seen = {..._removed, for (final item in current) item.id};
+        _items = [
+          ...current,
+          ...overlap.where((item) => seen.add(item.id)),
+          ...result.items.where((item) => seen.add(item.id)),
+        ];
+        _page = result.pagination.page < loadedPage
+            ? loadedPage
+            : result.pagination.page;
+        _pages = result.pagination.pages;
+        _boundaryChanged = false;
+      });
     } catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (!mounted || revision != _revision) return;
+      setState(() {
+        if (more) {
+          _loadMoreFailed = true;
+        } else {
+          _error = error;
+        }
+      });
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && revision == _revision) {
+        setState(() {
+          _loading = false;
+          _loadingMore = false;
+        });
+      }
     }
   }
 
   Future<void> _unfollow(HgAuthor author) async {
-    if (_updating.contains(author.id)) return;
+    if (_loadingMore || _updating.contains(author.id)) return;
     setState(() => _updating.add(author.id));
     try {
       final updated = await runAuthenticated(context, () async {
@@ -60,11 +127,14 @@ class _MyFollowsPageState extends State<MyFollowsPage> {
         return true;
       });
       if (updated != true || !mounted) return;
-      setState(
-        () => _items = _items
+      setState(() {
+        // A page requested before the unfollow may still include this author.
+        _removed.add(author.id);
+        _boundaryChanged = true;
+        _items = _items
             .where((item) => item.id != author.id)
-            .toList(growable: false),
-      );
+            .toList(growable: false);
+      });
     } catch (error) {
       if (mounted) showHgSnack(context, cleanError(error));
     } finally {
@@ -83,7 +153,7 @@ class _MyFollowsPageState extends State<MyFollowsPage> {
             ? const HgLoading()
             : _error != null
             ? HgErrorState(error: _error!, onRetry: _load)
-            : _items.isEmpty
+            : _items.isEmpty && !_hasMore
             ? const HgEmptyState(
                 icon: Icons.people_outline_rounded,
                 title: '还没有关注用户',
@@ -94,9 +164,25 @@ class _MyFollowsPageState extends State<MyFollowsPage> {
                   parent: BouncingScrollPhysics(),
                 ),
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
-                itemCount: _items.length,
+                itemCount: _items.length + (_hasMore ? 1 : 0),
                 separatorBuilder: (_, _) => const SizedBox(height: 9),
                 itemBuilder: (context, index) {
+                  if (index == _items.length) {
+                    return Center(
+                      child: TextButton(
+                        onPressed: _loadingMore || _updating.isNotEmpty
+                            ? null
+                            : () => _load(more: true),
+                        child: Text(
+                          _loadingMore
+                              ? '正在加载关注…'
+                              : _loadMoreFailed
+                              ? '加载更多失败，重试'
+                              : '加载更多关注',
+                        ),
+                      ),
+                    );
+                  }
                   final author = _items[index];
                   final updating = _updating.contains(author.id);
                   return Material(
@@ -145,7 +231,7 @@ class _MyFollowsPageState extends State<MyFollowsPage> {
                               ),
                             ),
                             OutlinedButton(
-                              onPressed: updating
+                              onPressed: _loadingMore || updating
                                   ? null
                                   : () => _unfollow(author),
                               style: OutlinedButton.styleFrom(
