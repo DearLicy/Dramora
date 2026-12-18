@@ -305,29 +305,43 @@ class _AnnouncementCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Text(
-                    _dateLabel(announcement.publishedAt.toLocal()),
-                    style: TextStyle(color: context.hgSubtle, fontSize: 10),
-                  ),
-                  const Spacer(),
-                  if (announcement.action != null)
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
                     Text(
-                      announcement.action!.label,
-                      style: const TextStyle(
-                        color: HgColors.orange,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      _dateLabel(announcement.publishedAt.toLocal()),
+                      style: TextStyle(color: context.hgSubtle, fontSize: 10),
                     ),
-                  const SizedBox(width: 2),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: context.hgSubtle,
-                    size: 18,
-                  ),
-                ],
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (announcement.action case final action?) ...[
+                          Flexible(
+                            child: Text(
+                              action.label,
+                              style: const TextStyle(
+                                color: HgColors.orange,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                        ],
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: context.hgSubtle,
+                          size: 18,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

@@ -22,6 +22,86 @@ HgAnnouncement _announcement() => HgAnnouncement.fromJson({
 });
 
 void main() {
+  for (final large in [true, false]) {
+    testWidgets('announcement footer is readable with large text: $large', (
+      tester,
+    ) async {
+      final width = large ? 320.0 : 460.0;
+      tester.view.physicalSize = Size(width, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final label = large ? '查看本次更新的完整图文说明和使用指引' : '完整说明';
+      const title = '合成维护公告';
+      final cached = {
+        'schema_version': 1,
+        'updated_at': '2026-12-01T20:00:00Z',
+        'announcements': [
+          {
+            ..._announcement().toJson(),
+            'title': title,
+            'action': {'label': label, 'url': 'https://example.test/details'},
+          },
+        ],
+      };
+      SharedPreferences.setMockInitialValues({
+        HgAnnouncementController.cacheKey: jsonEncode(cached),
+        HgAnnouncementController.lastCheckedKey: DateTime.now()
+            .toUtc()
+            .toIso8601String(),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final controller = HgAnnouncementController(
+        prefs,
+        fetcher: (_) async => null,
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: controller,
+          child: MaterialApp(
+            theme: buildHgTheme(Brightness.light),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(large ? 2 : 1)),
+              child: child!,
+            ),
+            home: const AnnouncementsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'Card footer must not overflow',
+      );
+      final date = find.textContaining('2020.01.01');
+      final action = find.text(label);
+      expect(date.hitTestable(), findsOneWidget);
+      expect(action.hitTestable(), findsOneWidget);
+      if (large) {
+        expect(
+          tester.getTopLeft(action).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(date).dy),
+        );
+      } else {
+        expect(
+          tester.getCenter(action).dy,
+          closeTo(tester.getCenter(date).dy, 1),
+        );
+      }
+      expect(tester.getTopLeft(action).dx, greaterThanOrEqualTo(16));
+      expect(tester.getTopRight(action).dx, lessThanOrEqualTo(width - 16));
+
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(find.text('今日不再提醒'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('announcement sheet returns both reminder decisions', (
     tester,
   ) async {
