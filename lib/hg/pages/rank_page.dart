@@ -49,7 +49,7 @@ class _RankPageState extends State<RankPage> {
   }
 
   Future<void> _load(String kind, {bool force = false}) async {
-    if (!force && (_cache.containsKey(kind) || _loadingKinds.contains(kind))) {
+    if (_loadingKinds.contains(kind) || (!force && _cache.containsKey(kind))) {
       return;
     }
     setState(() {
@@ -57,7 +57,8 @@ class _RankPageState extends State<RankPage> {
       _errors.remove(kind);
     });
     try {
-      final items = await context.read<HgApi>().rank(kind);
+      final api = context.read<HgApi>();
+      final items = await (force ? api.refreshRank(kind) : api.rank(kind));
       if (mounted) setState(() => _cache[kind] = items);
     } catch (error) {
       if (mounted) setState(() => _errors[kind] = error);
@@ -208,6 +209,23 @@ class _RankPageState extends State<RankPage> {
               ),
             )
           else ...[
+            if (error != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Semantics(
+                      liveRegion: true,
+                      child: TextButton.icon(
+                        onPressed: () => _load(kind, force: true),
+                        icon: const Icon(Icons.refresh_rounded, size: 17),
+                        label: const Text('刷新失败，重试'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),

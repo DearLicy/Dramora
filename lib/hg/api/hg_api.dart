@@ -621,13 +621,21 @@ class HgApi {
     return HgPage.fromJson(data, HgVideoCard.fromJson);
   }
 
-  Future<List<HgRankItem>> rank(String kind) async {
+  Future<List<HgRankItem>> rank(String kind) => _rank(kind);
+
+  // An explicit refresh bypasses valid cached data without discarding it if
+  // the network is unavailable.
+  Future<List<HgRankItem>> refreshRank(String kind) =>
+      _rank(kind, refresh: true);
+
+  Future<List<HgRankItem>> _rank(String kind, {bool refresh = false}) async {
     final safeKind = switch (kind) {
       'recommend' => 'recommend',
       'potential' => 'potential',
       _ => 'hot',
     };
-    final data = await _cachedData(
+    final read = refresh ? _refreshData : _cachedData;
+    final data = await read(
       'rank:$safeKind',
       const Duration(minutes: 10),
       () => _request('GET', '/api/ranks/$safeKind'),
