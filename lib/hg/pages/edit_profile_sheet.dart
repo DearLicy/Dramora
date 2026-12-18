@@ -77,6 +77,9 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
 
   Future<void> _save() async {
     if (_saving || !(_formKey.currentState?.validate() ?? false)) return;
+    final nickname = _nickname.text;
+    final sign = _sign.text;
+    final avatarColor = _avatarColor;
     HapticFeedback.mediumImpact();
     setState(() {
       _saving = true;
@@ -85,9 +88,9 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
     try {
       final saved = await runAuthenticated(context, () async {
         await context.read<AuthController>().updateProfile(
-          nickname: _nickname.text,
-          sign: _sign.text,
-          avatarColor: _avatarColor,
+          nickname: nickname,
+          sign: sign,
+          avatarColor: avatarColor,
         );
         return true;
       });
@@ -157,10 +160,12 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
                     final selected =
                         colorHex == _avatarColor.trim().toUpperCase();
                     return GestureDetector(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _avatarColor = colorHex);
-                      },
+                      onTap: _saving
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _avatarColor = colorHex);
+                            },
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 160),
                         decoration: BoxDecoration(
@@ -196,6 +201,7 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
                 const SizedBox(height: 7),
                 TextFormField(
                   controller: _nickname,
+                  readOnly: _saving,
                   maxLength: 20,
                   onChanged: (_) => setState(() {}),
                   textInputAction: TextInputAction.next,
@@ -212,6 +218,7 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
                 const SizedBox(height: 7),
                 TextFormField(
                   controller: _sign,
+                  readOnly: _saving,
                   maxLength: 100,
                   maxLines: 3,
                   textInputAction: TextInputAction.done,
@@ -259,6 +266,7 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
                               color: Colors.white,
+                              semanticsLabel: '正在保存资料',
                             ),
                           )
                         : const Text(

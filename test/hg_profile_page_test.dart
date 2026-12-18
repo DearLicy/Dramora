@@ -47,6 +47,7 @@ class _ProfileApi extends HgApi {
 
 class _EditProfileApi extends _ProfileApi {
   final saves = <({String nickname, String sign, String color})>[];
+  Completer<void>? nextSave;
 
   @override
   Future<HgUser> updateProfile({
@@ -55,6 +56,9 @@ class _EditProfileApi extends _ProfileApi {
     required String avatarColor,
   }) async {
     saves.add((nickname: nickname, sign: sign, color: avatarColor));
+    final pending = nextSave;
+    nextSave = null;
+    if (pending != null) await pending.future;
     return HgUser(
       id: 42,
       username: 'synthetic',
@@ -291,6 +295,117 @@ Future<void> _saveSampleProgress(int episode, int percent) =>
     );
 
 void main() {
+  testWidgets(
+    'profile locks the submitted draft, then keeps it on 503 for retry',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 930);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const user = HgUser(
+        id: 42,
+        username: 'synthetic',
+        nickname: '已确认昵称',
+        sign: '已确认签名',
+      );
+      SharedPreferences.setMockInitialValues({
+        'guomu.hg.token': 'synthetic-profile-retry',
+        'guomu.hg.user': jsonEncode(user.toJson()),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final api = _EditProfileApi();
+      await _pumpProfile(tester, api: api, prefs: prefs);
+      await tester.tap(find.byKey(const ValueKey('hg-profile-avatar')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('编辑资料'));
+      await tester.pumpAndSettle();
+
+      final nickname = find.byType(EditableText).first;
+      final sign = find.byType(EditableText).last;
+      final save = find.text('保存资料');
+      final color = kHgAvatarPalette.first;
+      Finder swatch(String hex) => find.byWidgetPredicate((widget) {
+        if (widget is! AnimatedContainer) return false;
+        final decoration = widget.decoration;
+        return decoration is BoxDecoration &&
+            decoration.shape == BoxShape.circle &&
+            decoration.color == colorFromHex(hex);
+      });
+      final selectedSwatch = find.descendant(
+        of: swatch(color),
+        matching: find.byIcon(Icons.check_rounded),
+      );
+
+      await tester.ensureVisible(swatch(color));
+      await tester.tap(swatch(color));
+      await tester.ensureVisible(nickname);
+      await tester.enterText(nickname, '待保存昵称');
+      await tester.ensureVisible(sign);
+      await tester.enterText(sign, '待保存签名');
+      final pending = Completer<void>();
+      api.nextSave = pending;
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pump();
+
+      const draftNickname = '待保存昵称';
+      const draftSign = '待保存签名';
+      final submitted = (
+        nickname: draftNickname,
+        sign: draftSign,
+        color: color,
+      );
+      expect(api.saves, [submitted]);
+
+      final otherColor = swatch(kHgAvatarPalette.last);
+      await tester.ensureVisible(otherColor);
+      await tester.tap(otherColor);
+      await tester.pump();
+      final stillSelectedDuringSave = selectedSwatch.evaluate().isNotEmpty;
+      final nicknameLocked = tester.widget<EditableText>(nickname).readOnly;
+      final signLocked = tester.widget<EditableText>(sign).readOnly;
+
+      pending.completeError(const HgApiException('资料保存暂时不可用', statusCode: 503));
+      await tester.pumpAndSettle();
+
+      expect(stillSelectedDuringSave, isTrue, reason: '保存途中不能切换待提交的头像色');
+      expect(nicknameLocked, isTrue, reason: '提交过程中不得丢弃后来输入的昵称');
+      expect(signLocked, isTrue, reason: '提交过程中不得丢弃后来输入的签名');
+      expect(find.text('资料保存暂时不可用'), findsOneWidget);
+      expect(tester.widget<EditableText>(nickname).readOnly, isFalse);
+      expect(tester.widget<EditableText>(sign).readOnly, isFalse);
+      expect(
+        tester.widget<EditableText>(nickname).controller.text,
+        draftNickname,
+      );
+      expect(tester.widget<EditableText>(sign).controller.text, draftSign);
+      expect(selectedSwatch, findsOneWidget);
+      expect(prefs.getString('guomu.hg.user'), jsonEncode(user.toJson()));
+
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(api.saves, [submitted, submitted]);
+      expect(save, findsNothing);
+      expect(find.text(draftNickname), findsWidgets);
+      final storedUser = HgUser.fromJson(
+        jsonDecode(prefs.getString('guomu.hg.user')!) as Map<String, dynamic>,
+      );
+      expect(storedUser.nickname, draftNickname);
+      expect(storedUser.sign, draftSign);
+      expect(storedUser.avatarColor, color);
+      await tester.tap(find.text('编辑资料'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<EditableText>(nickname).controller.text,
+        draftNickname,
+      );
+      expect(tester.widget<EditableText>(sign).controller.text, draftSign);
+      expect(selectedSwatch, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final selectSwatch in [false, true]) {
     testWidgets(
       'profile save ${selectSwatch ? 'uses chosen' : 'preserves default'} avatar color',
