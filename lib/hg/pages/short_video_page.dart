@@ -564,7 +564,7 @@ class _ShortVideoPageState extends State<ShortVideoPage>
                         onShowChrome: _showChrome,
                         onHideChrome: _cleanScreen,
                         onOpenEpisodes: _openEpisodesSheet,
-                        onOpenDetail: () => unawaited(_openCurrentDetail()),
+                        onOpenDetail: _openCurrentDetail,
                         onSpeedLockChanged: (value) {
                           if (mounted) setState(() => _speedLocked = value);
                         },
@@ -763,7 +763,7 @@ class _EpisodePlayer extends StatefulWidget {
   final VoidCallback onShowChrome;
   final VoidCallback onHideChrome;
   final Future<void> Function() onOpenEpisodes;
-  final VoidCallback onOpenDetail;
+  final Future<void> Function() onOpenDetail;
   final ValueChanged<bool> onSpeedLockChanged;
   final void Function(Duration position, Duration duration) onProgress;
   final ValueChanged<bool> onPlaybackStateChanged;
@@ -777,6 +777,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
   HgVideoController? _controller;
   bool _loading = true;
   bool _initializing = false;
+  bool _detailOpen = false;
   bool _recovering = false;
   int _runtimeRetries = 0;
   Duration? _recoveryPosition;
@@ -853,11 +854,11 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
     }
   }
 
-  bool get _showVideo => widget.active;
+  bool get _showVideo => widget.active && !_detailOpen;
 
   void _scheduleChromeHide() {
     _chromeTimer?.cancel();
-    if (!widget.active ||
+    if (!_showVideo ||
         !widget.chromeVisible ||
         _controller?.isPlaying != true ||
         _scrubbing ||
@@ -981,6 +982,31 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
     if (mounted) _scheduleChromeHide();
   }
 
+  Future<void> _openDetail() async {
+    if (!_showVideo) return;
+    final controller = _controller;
+    final resume = _initializing || controller?.isPlaying == true;
+    _detailOpen = true;
+    _chromeTimer?.cancel();
+    try {
+      // Unlike player overlays, detail is a separate page with its own play
+      // entry point. The first player must be quiet before opening it.
+      if (controller?.isPlaying == true) await controller!.pause();
+      if (!mounted || !widget.active) return;
+      _emitProgress(force: true);
+      await widget.onOpenDetail();
+    } catch (_) {
+      if (mounted && widget.active) showHgSnack(context, '暂时无法打开短剧详情');
+    } finally {
+      _detailOpen = false;
+      if (mounted && widget.active) {
+        unawaited(_initializeNowPlaying());
+        if (resume && _controller?.isPlaying != true) _syncPlaybackState();
+        _scheduleChromeHide();
+      }
+    }
+  }
+
   Future<void> _openComments() async {
     _chromeTimer?.cancel();
     await showCommentsSheet(
@@ -996,6 +1022,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
   Future<void> _initializeNowPlaying() async {
     await HgNowPlayingService.initialize(
       onPlay: () async {
+        if (!_showVideo) return;
         await _controller?.play();
         _emitProgress(force: true);
       },
@@ -1004,6 +1031,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
         _emitProgress(force: true);
       },
       onToggle: () async {
+        if (!_showVideo) return;
         await _controller?.toggle();
         _emitProgress(force: true);
       },
@@ -1022,7 +1050,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
     // Apply the session choice before play so the next episode cannot emit
     // a burst of audio, even if its controller was already prepared.
     await controller.setVolume(_sessionVolume);
-    if (mounted && widget.active && identical(controller, _controller)) {
+    if (mounted && _showVideo && identical(controller, _controller)) {
       await controller.play();
     }
   }
@@ -1248,7 +1276,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
             url: useLocalPlayback ? localPlaybackUrl! : info!.videoUrl,
             headers: mediaHeaders,
             onEnded: () {
-              if (widget.active) {
+              if (_showVideo) {
                 _emitProgress(force: true);
                 unawaited(widget.onEnded());
               }
@@ -1338,6 +1366,11 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
     if (controller != null) {
       _emitProgress(force: true);
       controller.removeListener(_handleControllerChanged);
+      // Releasing a native player may wait for its event stream to close.
+      // Stop audio now, before a preceding route can resume its own player.
+      if (controller.isPlaying) {
+        unawaited(controller.pause().catchError((Object _) {}));
+      }
       controller.dispose();
     }
     super.dispose();
@@ -1428,7 +1461,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
     if (!mounted || !identical(controller, _controller)) return;
     _pauseForSeek = null;
     try {
-      if (widget.active && resume) await controller.play();
+      if (_showVideo && resume) await controller.play();
     } catch (_) {
       if (mounted && widget.active) showHgSnack(context, '请点击继续播放');
     } finally {
@@ -1643,7 +1676,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: HgPressable(
-                      onTap: widget.onOpenDetail,
+                      onTap: _openDetail,
                       haptic: true,
                       pressedOpacity: 0.62,
                       semanticLabel: '查看短剧详情',
@@ -1950,7 +1983,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
                                   key: ValueKey(
                                     'hg-player-title-detail-${widget.detail.id}-${widget.episode.number}',
                                   ),
-                                  onTap: widget.onOpenDetail,
+                                  onTap: _openDetail,
                                   haptic: true,
                                   pressedOpacity: 0.66,
                                   semanticLabel: '查看短剧详情',

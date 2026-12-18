@@ -377,6 +377,67 @@ void main() {
     },
   );
 
+  for (final playingBefore in [true, false]) {
+    testWidgets(
+      'opening detail pauses the original player and restores only the previous intent ($playingBefore)',
+      (tester) async {
+        await mount(tester, accessible: true);
+        final title = find.byKey(const ValueKey('hg-player-title-detail-1-1'));
+        if (!playingBefore) {
+          await tapSurface(tester);
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+        expect(platform.playing[1], playingBefore);
+        final starts = platform.starts.where((event) => event.id == 1).length;
+        platform.positions[1] = const Duration(seconds: 21);
+
+        await tester.tap(title);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byType(DramaDetailPage), findsOneWidget);
+        expect(platform.playing[1], isFalse);
+        expect(
+          platform.starts.where((event) => event.id == 1),
+          hasLength(starts),
+        );
+
+        if (playingBefore) {
+          await tester.tap(find.byKey(const ValueKey('hg-detail-play')));
+          for (var i = 0; i < 18; i++) {
+            await tester.pump(const Duration(milliseconds: 80));
+          }
+          final audible = platform.playing.entries.where(
+            (event) => event.value,
+          );
+          expect(audible, hasLength(1));
+          expect(audible.single.key, isNot(1));
+
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          for (var i = 0; i < 10; i++) {
+            await tester.pump(const Duration(milliseconds: 80));
+          }
+          expect(find.byType(DramaDetailPage), findsOneWidget);
+          expect(platform.playing.values, everyElement(isFalse));
+        }
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 80));
+        }
+        expect(find.byType(DramaDetailPage), findsNothing);
+        expect(platform.playing[1], playingBefore);
+        expect(platform.positions[1], const Duration(seconds: 21));
+        expect(
+          platform.starts.where((event) => event.id == 1),
+          hasLength(starts + (playingBefore ? 1 : 0)),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('portrait controls auto-hide while playing and restore on tap', (
     tester,
   ) async {
