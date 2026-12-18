@@ -484,6 +484,54 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a failed collection refresh keeps cards and can be retried', (
+    tester,
+  ) async {
+    _favoriteViewport(tester);
+    final api = _FavoriteShellApi(collected: true);
+    await _mountHistoryShell(tester, apiOverride: api, favorites: {78});
+    await tester.tap(_collectionsProfile);
+    await tester.pumpAndSettle();
+    expect(_favoriteInProfile, findsOneWidget);
+    final before = api.reads;
+
+    final failed = Completer<HgPage<HgPlaylistItem>>();
+    api.nextRead = failed;
+    await tester.drag(
+      find.byKey(const PageStorageKey<String>('profile-true')),
+      const Offset(0, 360),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(api.reads, before + 1);
+    expect(_favoriteInProfile, findsOneWidget);
+    failed.completeError(const HgApiException('合成刷新失败', statusCode: 503));
+    await tester.pumpAndSettle();
+
+    final retry = find.text('刷新失败，重试');
+    expect(_favoriteInProfile, findsOneWidget);
+    expect(retry.hitTestable(), findsOneWidget);
+
+    await tester.tap(find.text('历史'));
+    await tester.pumpAndSettle();
+    expect(find.text('还没有观看记录'), findsOneWidget);
+    expect(retry, findsNothing);
+    await tester.tap(find.text('追剧'));
+    await tester.pumpAndSettle();
+    expect(retry.hitTestable(), findsOneWidget);
+    expect(_favoriteInProfile, findsOneWidget);
+    expect(api.reads, before + 1);
+
+    api.collected = false;
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(api.reads, before + 2);
+    expect(retry, findsNothing);
+    expect(_favoriteInProfile, findsNothing);
+    expect(find.text('还没有追剧'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a failed favorite does not invalidate the profile cache', (
     tester,
   ) async {

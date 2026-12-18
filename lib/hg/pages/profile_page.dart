@@ -33,7 +33,7 @@ class _ProfilePageState extends State<ProfilePage> {
   int? _cachedCollectionsRevision;
   ({int request, int revision})? _pendingCollections;
   bool _loading = true;
-  Object? _error;
+  final Map<int, Object> _errors = {};
   final Map<int, List<HgPlaylistItem>> _cache = {};
   int _unreadMessages = 0;
 
@@ -78,7 +78,7 @@ class _ProfilePageState extends State<ProfilePage> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = null;
+          _errors.remove(tab);
         });
       }
       return;
@@ -102,7 +102,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
     setState(() {
       _loading = true;
-      _error = null;
+      _errors.remove(tab);
     });
     try {
       final api = context.read<HgApi>();
@@ -124,7 +124,7 @@ class _ProfilePageState extends State<ProfilePage> {
         if (tab == 0) _cachedCollectionsRevision = revision;
       });
     } catch (error) {
-      if (isCurrent()) setState(() => _error = error);
+      if (isCurrent()) setState(() => _errors[tab] = error);
     } finally {
       if (_pendingCollections?.request == request) _pendingCollections = null;
       if (mounted && request == _libraryRequest) {
@@ -184,7 +184,6 @@ class _ProfilePageState extends State<ProfilePage> {
     setState(() {
       _tab = index;
       _loading = true;
-      _error = null;
     });
     await _load(force: isHistory);
   }
@@ -273,6 +272,7 @@ class _ProfilePageState extends State<ProfilePage> {
     if (_lastLoggedIn != auth.isLoggedIn) {
       _lastLoggedIn = auth.isLoggedIn;
       _cache.clear();
+      _errors.clear();
       _cachedCollectionsRevision = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -340,7 +340,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 key: _libraryKey,
                 child: const SizedBox(height: 8),
               ),
-              _buildLibrary(auth),
+              _buildLibrary(),
             ],
             const SliverToBoxAdapter(child: SizedBox(height: 34)),
           ],
@@ -349,14 +349,15 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  Widget _buildLibrary(AuthController auth) {
+  Widget _buildLibrary() {
     final items = _cache[_tab] ?? const <HgPlaylistItem>[];
     if (_loading && items.isEmpty) {
       return const SliverToBoxAdapter(child: HgLoading());
     }
-    if (_error != null && items.isEmpty) {
+    final error = _errors[_tab];
+    if (error != null && items.isEmpty) {
       return SliverToBoxAdapter(
-        child: HgErrorState(error: _error!, onRetry: () => _load(force: true)),
+        child: HgErrorState(error: error, onRetry: () => _load(force: true)),
       );
     }
     if (items.isEmpty) {
@@ -380,23 +381,46 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
       );
     }
-    return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
-      sliver: SliverGrid.builder(
-        key: const ValueKey('hg-profile-library-grid'),
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: 140,
-          crossAxisSpacing: 10,
-          mainAxisSpacing: 18,
-          childAspectRatio: 0.59,
+    return SliverMainAxisGroup(
+      slivers: [
+        // A refresh failure must remain visible and actionable without hiding
+        // the last successful list.
+        if (error != null)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Semantics(
+                  liveRegion: true,
+                  child: TextButton.icon(
+                    onPressed: () => _load(force: true),
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: const Text('刷新失败，重试'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+          sliver: SliverGrid.builder(
+            key: const ValueKey('hg-profile-library-grid'),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 140,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 18,
+              childAspectRatio: 0.59,
+            ),
+            itemCount: items.length,
+            itemBuilder: (context, index) => _LibraryCard(
+              key: ValueKey('hg-profile-library-card-${items[index].dramaId}'),
+              item: items[index],
+              onTap: () => _openItem(items[index]),
+            ),
+          ),
         ),
-        itemCount: items.length,
-        itemBuilder: (context, index) => _LibraryCard(
-          key: ValueKey('hg-profile-library-card-${items[index].dramaId}'),
-          item: items[index],
-          onTap: () => _openItem(items[index]),
-        ),
-      ),
+      ],
     );
   }
 
