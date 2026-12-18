@@ -34,6 +34,9 @@ class _CreatorPageState extends State<CreatorPage> {
   bool _following = false;
   bool _followPending = false;
   int _followRevision = 0;
+  int _profileRevision = 0;
+  int _worksRevision = 0;
+  bool _profileFailed = false;
   Object? _error;
 
   @override
@@ -58,39 +61,62 @@ class _CreatorPageState extends State<CreatorPage> {
   }
 
   Future<void> _load() async {
+    await Future.wait<void>([_loadProfile(), _loadWorks()]);
+  }
+
+  Future<void> _loadProfile() async {
+    final revision = ++_profileRevision;
     final followRevision = _followRevision;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (_profileFailed) setState(() => _profileFailed = false);
     try {
-      final api = context.read<HgApi>();
-      final results = await Future.wait<dynamic>([
-        api.user(widget.userId),
-        api.videosByUser(widget.userId, size: 24),
-      ]);
-      if (!mounted) return;
-      final user = results[0] as HgUser;
-      final page = results[1] as HgPage<HgVideoCard>;
+      final user = await context.read<HgApi>().user(widget.userId);
+      if (!mounted || revision != _profileRevision) return;
       setState(() {
         _user = user;
         // A profile read started before a confirmed follow may be stale.
         if (followRevision == _followRevision) {
           _following = user.isFollowing;
         }
+      });
+    } catch (_) {
+      if (mounted && revision == _profileRevision) {
+        setState(() => _profileFailed = true);
+      }
+    }
+  }
+
+  Future<void> _loadWorks() async {
+    final revision = ++_worksRevision;
+    setState(() {
+      _loading = true;
+      _loadingMore = false;
+      _error = null;
+    });
+    try {
+      final page = await context.read<HgApi>().videosByUser(
+        widget.userId,
+        size: 24,
+      );
+      if (!mounted || revision != _worksRevision) return;
+      setState(() {
         _videos = page.items;
         _page = page.pagination.page;
         _pages = page.pagination.pages;
       });
     } catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (mounted && revision == _worksRevision) {
+        setState(() => _error = error);
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && revision == _worksRevision) {
+        setState(() => _loading = false);
+      }
     }
   }
 
   Future<void> _loadMore() async {
-    if (_loadingMore || _page >= _pages) return;
+    if (_loading || _error != null || _loadingMore || _page >= _pages) return;
+    final revision = _worksRevision;
     setState(() => _loadingMore = true);
     try {
       final page = await context.read<HgApi>().videosByUser(
@@ -98,7 +124,7 @@ class _CreatorPageState extends State<CreatorPage> {
         page: _page + 1,
         size: 24,
       );
-      if (!mounted) return;
+      if (!mounted || revision != _worksRevision) return;
       setState(() {
         _videos = [
           ..._videos,
@@ -110,9 +136,13 @@ class _CreatorPageState extends State<CreatorPage> {
         _pages = page.pagination.pages;
       });
     } catch (error) {
-      if (mounted) showHgSnack(context, cleanError(error));
+      if (mounted && revision == _worksRevision) {
+        showHgSnack(context, cleanError(error));
+      }
     } finally {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && revision == _worksRevision) {
+        setState(() => _loadingMore = false);
+      }
     }
   }
 
@@ -283,8 +313,30 @@ class _CreatorPageState extends State<CreatorPage> {
                             ),
                         ],
                       )
-                    else
-                      const SizedBox(height: 76),
+                    else if (!_profileFailed)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '正在加载创作者资料…',
+                          style: TextStyle(color: context.hgMuted),
+                        ),
+                      ),
+                    if (_profileFailed)
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        children: [
+                          Text(
+                            '创作者资料暂时无法加载',
+                            style: TextStyle(color: context.hgMuted),
+                          ),
+                          TextButton(
+                            onPressed: _loadProfile,
+                            child: const Text('重试资料'),
+                          ),
+                        ],
+                      ),
                     if (user != null) ...[
                       const SizedBox(height: 18),
                       Row(
@@ -316,7 +368,7 @@ class _CreatorPageState extends State<CreatorPage> {
               const SliverToBoxAdapter(child: HgLoading())
             else if (_error != null)
               SliverToBoxAdapter(
-                child: HgErrorState(error: _error!, onRetry: _load),
+                child: HgErrorState(error: _error!, onRetry: _loadWorks),
               )
             else ...[
               SliverToBoxAdapter(

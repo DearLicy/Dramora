@@ -8,31 +8,49 @@ import 'package:guomu/hg/auth/app_controllers.dart';
 import 'package:guomu/hg/models/hg_models.dart';
 import 'package:guomu/hg/pages/creator_page.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
+import 'package:guomu/hg/widgets/hg_components.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _creator = HgUser(id: 2, username: 'creator', nickname: '测试创作者');
 const _viewer = HgUser(id: 1, username: 'viewer', nickname: '测试观众');
 
+const _works = HgPage<HgVideoCard>(
+  items: [HgVideoCard(id: 9, title: '独立加载的作品', cover: '')],
+  pagination: HgPagination(page: 1, pages: 1, size: 24, total: 1),
+);
+
+final _worksCard = find.byWidgetPredicate(
+  (widget) => widget is HgVideoGridCard && widget.video.id == 9,
+);
+
 class _CreatorApi extends HgApi {
-  _CreatorApi({this.initialProfile}) : super(baseUrl: 'https://example.test');
+  _CreatorApi({this.initialProfile, this.initialWorks})
+    : super(baseUrl: 'https://example.test');
 
   final Completer<HgUser>? initialProfile;
+  final Completer<HgPage<HgVideoCard>>? initialWorks;
   final followRequests = <({int id, bool on, Completer<void> response})>[];
+  int profileRequests = 0;
+  int worksRequests = 0;
 
   @override
-  Future<HgUser> user(int userId) async =>
-      initialProfile?.future ?? Future.value(_creator);
+  Future<HgUser> user(int userId) async {
+    profileRequests++;
+    return (profileRequests == 1 ? initialProfile?.future : null) ??
+        Future.value(_creator);
+  }
 
   @override
   Future<HgPage<HgVideoCard>> videosByUser(
     int userId, {
     int page = 1,
     int size = 20,
-  }) async => const HgPage<HgVideoCard>(
-    items: [],
-    pagination: HgPagination(page: 1, pages: 1, size: 24, total: 0),
-  );
+  }) async {
+    worksRequests++;
+    return (worksRequests == 1 ? initialWorks?.future : null) ??
+        Future.value(_works);
+  }
 
   @override
   Future<void> follow(int userId, bool on) {
@@ -42,7 +60,11 @@ class _CreatorApi extends HgApi {
   }
 }
 
-Future<void> _openCreator(WidgetTester tester, _CreatorApi api) async {
+Future<void> _openCreator(
+  WidgetTester tester,
+  _CreatorApi api, {
+  bool preloaded = true,
+}) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -65,8 +87,10 @@ Future<void> _openCreator(WidgetTester tester, _CreatorApi api) async {
             body: TextButton(
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) =>
-                      const CreatorPage(userId: 2, preloaded: _creator),
+                  builder: (_) => CreatorPage(
+                    userId: 2,
+                    preloaded: preloaded ? _creator : null,
+                  ),
                 ),
               ),
               child: const Text('打开创作者'),
@@ -82,6 +106,53 @@ Future<void> _openCreator(WidgetTester tester, _CreatorApi api) async {
 }
 
 void main() {
+  testWidgets(
+    'a slow and failing works request does not hide profile or follow',
+    (tester) async {
+      final pending = Completer<HgPage<HgVideoCard>>();
+      final api = _CreatorApi(initialWorks: pending);
+      await _openCreator(tester, api, preloaded: false);
+      expect(find.text(_creator.nickname), findsOneWidget);
+      await tester.tap(find.text('关注'));
+      await tester.pump();
+      api.followRequests.single.response.complete();
+      await tester.pump();
+      expect(find.text('已关注'), findsOneWidget);
+
+      pending.completeError(Exception('作品暂时无法加载'));
+      await tester.pumpAndSettle();
+      expect(find.text('作品暂时无法加载'), findsOneWidget);
+      expect(find.text('已关注'), findsOneWidget);
+      await tester.tap(find.text('重新加载'));
+      await tester.pumpAndSettle();
+      expect(_worksCard.hitTestable(), findsOneWidget);
+      expect(find.text('已关注'), findsOneWidget);
+      expect(api.profileRequests, 1);
+      expect(api.worksRequests, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('works remain usable before and after a failed profile request', (
+    tester,
+  ) async {
+    final pending = Completer<HgUser>();
+    final api = _CreatorApi(initialProfile: pending);
+    await _openCreator(tester, api, preloaded: false);
+    expect(_worksCard.hitTestable(), findsOneWidget);
+
+    pending.completeError(Exception('资料加载失败'));
+    await tester.pumpAndSettle();
+    expect(_worksCard.hitTestable(), findsOneWidget);
+    await tester.tap(find.text('重试资料'));
+    await tester.pumpAndSettle();
+    expect(find.text(_creator.nickname), findsOneWidget);
+    expect(_worksCard.hitTestable(), findsOneWidget);
+    expect(api.profileRequests, 2);
+    expect(api.worksRequests, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('repeated taps do not issue an unfollow before follow confirms', (
     tester,
   ) async {
