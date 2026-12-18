@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/models/hg_models.dart';
+import 'package:guomu/hg/pages/tag_feed_page.dart';
 import 'package:guomu/hg/pages/tags_page.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
 import 'package:provider/provider.dart';
@@ -85,6 +88,62 @@ Future<void> _openTagDirectory(WidgetTester tester, _TagsApi api) async {
 }
 
 void main() {
+  testWidgets('keyboard can choose a tag category and open its feed', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      final api = _TagsApi();
+      await _openTagDirectory(tester, api);
+
+      Future<void> focusLabel(Finder target, String label) async {
+        expect(target, findsOneWidget);
+        for (var i = 0; i < 8; i++) {
+          if (Focus.maybeOf(tester.element(target))?.hasPrimaryFocus == true) {
+            return;
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+        }
+        expect(
+          Focus.maybeOf(tester.element(target))?.hasPrimaryFocus,
+          isTrue,
+          reason: 'Tab must reach $label in the tag directory',
+        );
+      }
+
+      final modern = find.text('现代题材');
+      await focusLabel(modern, '现代题材');
+      SemanticsData categoryState(String label) =>
+          find.semantics.byLabel(label).evaluate().single.getSemanticsData();
+
+      var modernState = categoryState('现代题材');
+      expect(modernState.flagsCollection.isButton, isTrue);
+      expect(modernState.flagsCollection.isSelected, isFalse);
+      expect(modernState.hasAction(SemanticsAction.tap), isTrue);
+      expect(categoryState('热门').flagsCollection.isSelected, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      modernState = find.semantics
+          .byLabel('现代题材')
+          .evaluate()
+          .map((node) => node.getSemanticsData())
+          .singleWhere((data) => data.hasAction(SemanticsAction.tap));
+      expect(modernState.flagsCollection.isSelected, isTrue);
+      expect(categoryState('热门').flagsCollection.isSelected, isFalse);
+
+      await focusLabel(find.text('都市故事'), '都市故事');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(TagFeedPage), findsOneWidget);
+      expect(api.openedTags, ['都市故事']);
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('category tags still open when the hot-tags request fails', (
     tester,
   ) async {
