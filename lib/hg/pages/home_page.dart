@@ -642,29 +642,36 @@ class _HomeHeader extends StatelessWidget {
                   child: HgInkWell(
                     onTap: onSearch,
                     borderRadius: BorderRadius.circular(15),
-                    child: SizedBox(
-                      height: 46,
-                      child: Row(
-                        children: [
-                          const SizedBox(width: 14),
-                          Icon(
-                            Icons.search_rounded,
-                            size: 20,
-                            color: theme.colorScheme.onSurface.withValues(
-                              alpha: 0.38,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '搜索短剧、演员或题材',
-                            style: TextStyle(
-                              fontSize: 13,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 46),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.search_rounded,
+                              size: 20,
                               color: theme.colorScheme.onSurface.withValues(
-                                alpha: 0.42,
+                                alpha: 0.38,
                               ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '搜索短剧、演员或题材',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: theme.colorScheme.onSurface.withValues(
+                                    alpha: 0.42,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -1477,8 +1484,10 @@ class _SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 24, 12, 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+      child: OverflowBar(
+        alignment: MainAxisAlignment.spaceBetween,
+        spacing: 8,
+        overflowSpacing: 4,
         children: [
           Text(
             title,
@@ -1488,14 +1497,13 @@ class _SectionHeader extends StatelessWidget {
               letterSpacing: -0.4,
             ),
           ),
-          const Spacer(),
           if (actionLabel != null)
             TextButton(
               onPressed: onMore,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(actionLabel!),
+                  Flexible(child: Text(actionLabel!)),
                   const Icon(Icons.chevron_right_rounded, size: 17),
                 ],
               ),

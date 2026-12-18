@@ -5,6 +5,7 @@ import 'package:guomu/hg/auth/app_controllers.dart';
 import 'package:guomu/hg/models/hg_models.dart';
 import 'package:guomu/hg/pages/detail_page.dart';
 import 'package:guomu/hg/pages/home_page.dart';
+import 'package:guomu/hg/pages/search_page.dart';
 import 'package:guomu/hg/widgets/hg_components.dart';
 import 'package:guomu/hg/widgets/hg_pressable.dart';
 import 'package:guomu/hg/utils/hg_download_manager.dart';
@@ -65,9 +66,75 @@ class _HomeApi extends HgApi {
 
   @override
   Future<void> prefetchVideoDetails(Iterable<int> ids, {int limit = 6}) async {}
+
+  @override
+  Future<List<String>> hotSearchWords() async => [];
+
+  @override
+  Future<List<String>> hotSearchTags() async => [];
+
+  @override
+  Future<HgPage<HgVideoCard>> homeRecommendationsPage({
+    int page = 1,
+    int size = 20,
+  }) async => HgPage.fromJson({'items': []}, HgVideoCard.fromJson);
 }
 
 void main() {
+  testWidgets(
+    'home search and section actions fit at large system text sizes',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final api = _HomeApi();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<HgApi>.value(value: api),
+            ChangeNotifierProvider(create: (_) => AuthController(api, prefs)),
+            ChangeNotifierProvider<HgDownloadManager>(
+              create: (_) => HgDownloadManager(api, prefs),
+            ),
+          ],
+          child: MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: const Scaffold(body: HomePage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final more = find.widgetWithText(TextButton, '更多推荐');
+      expect(more.hitTestable(), findsOneWidget);
+      expect(
+        tester.getRect(more).top,
+        greaterThanOrEqualTo(tester.getRect(find.text('精选推荐')).bottom),
+      );
+      final label = find.text('搜索短剧、演员或题材');
+      expect(label.hitTestable(), findsOneWidget);
+      final searchButton = find.ancestor(
+        of: label,
+        matching: find.byType(HgInkWell),
+      );
+      expect(tester.getSize(searchButton).height, greaterThan(46));
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+      expect(find.byType(SearchPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final entry in [
     (id: 1, feed: [1, 2], tag: 'home-featured-1'),
     (id: 3, feed: [3, 4], tag: 'home-latest-3'),
