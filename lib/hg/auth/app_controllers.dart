@@ -408,6 +408,7 @@ class SourceController extends ChangeNotifier
   Timer? _discoveryTimer;
   Timer? _healthPersistTimer;
   DateTime? _lastDiscoveryAt;
+  Future<void>? _sourcePersist;
 
   HgSourcePool get pool => _pool;
 
@@ -472,12 +473,14 @@ class SourceController extends ChangeNotifier
   Future<void> selectSource(String value) async {
     final normalized = _safeNormalize(value);
     if (normalized == null || !sources.contains(normalized)) return;
-    if (baseUrl == normalized) return;
+    if (baseUrl == normalized && !automaticSelection) return;
+    // Keep both changes synchronous so a slow save cannot reorder taps.
+    _pool.setAutomaticSelection(false);
     _pool.setActive(normalized);
     _needsManual = false;
     _syncRuntimeBaseUrl();
-    await _persist();
     notifyListeners();
+    await _persist();
   }
 
   Future<String> setBaseUrl(String value) async {
@@ -600,14 +603,33 @@ class SourceController extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<void> _persist() async {
-    await _prefs.setString(_sourcesKey, jsonEncode(_pool.toJson()));
-    await _prefs.setString(_activeKey, baseUrl);
-    await _prefs.setString(_sourceKey, baseUrl);
-    if (_lastDiscoveryAt != null) {
+  Future<void> _persist() {
+    final pending = _writeSourcesAfter(_sourcePersist);
+    _sourcePersist = pending;
+    return pending.whenComplete(() {
+      if (identical(_sourcePersist, pending)) _sourcePersist = null;
+    });
+  }
+
+  Future<void> _writeSourcesAfter(Future<void>? previous) async {
+    if (previous != null) {
+      try {
+        await previous;
+      } catch (_) {
+        // A previous write failure must not prevent saving a newer choice.
+      }
+    }
+    // Serialize saves from both taps and discovery, with one snapshot per save.
+    final state = jsonEncode(_pool.toJson());
+    final active = baseUrl;
+    final lastDiscoveryAt = _lastDiscoveryAt;
+    await _prefs.setString(_sourcesKey, state);
+    await _prefs.setString(_activeKey, active);
+    await _prefs.setString(_sourceKey, active);
+    if (lastDiscoveryAt != null) {
       await _prefs.setInt(
         _lastDiscoveryKey,
-        _lastDiscoveryAt!.millisecondsSinceEpoch,
+        lastDiscoveryAt.millisecondsSinceEpoch,
       );
     }
   }

@@ -897,11 +897,22 @@ class _SourceEditorSheetState extends State<HgSourceEditorSheet> {
 
   Future<void> _select(String value) async {
     final sourceController = context.read<SourceController>();
-    await sourceController.setAutomaticSelection(false);
-    await sourceController.selectSource(value);
-    if (!mounted) return;
-    context.read<HgApi>().setBaseUrl(sourceController.baseUrl);
-    if (mounted) setState(() => _message = '已使用这条线路，可开启自动选择随网络切换');
+    try {
+      await sourceController.selectSource(value);
+      if (!mounted ||
+          sourceController.baseUrl != value ||
+          sourceController.automaticSelection) {
+        return;
+      }
+      context.read<HgApi>().setBaseUrl(value);
+      setState(() => _message = '已使用这条线路，可开启自动选择随网络切换');
+    } catch (error) {
+      if (mounted &&
+          sourceController.baseUrl == value &&
+          !sourceController.automaticSelection) {
+        setState(() => _message = '线路已切换，但未能保存：${cleanError(error)}');
+      }
+    }
   }
 
   Future<void> _speedTest() async {

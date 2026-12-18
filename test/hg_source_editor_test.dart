@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
@@ -7,6 +10,38 @@ import 'package:guomu/hg/theme/hg_theme.dart';
 import 'package:guomu/hg/widgets/hg_adaptive_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// Uses the platform test store to control disk writes without a runtime dependency.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+const _startSource = 'https://current.example.test';
+const _firstSource = 'https://alpha.example.test';
+const _lastSource = 'https://beta.example.test';
+const _poolKey = 'flutter.guomu.hg.sources.v3';
+
+class _DelayedSourceStore extends InMemorySharedPreferencesStore {
+  _DelayedSourceStore({required bool automatic})
+    : super.withData({
+        _poolKey: jsonEncode({
+          'version': 3,
+          'active': _startSource,
+          'automatic_selection': automatic,
+          'sources': [
+            for (final url in [_startSource, _firstSource, _lastSource])
+              {'base_url': url},
+          ],
+        }),
+      });
+
+  final firstSave = Completer<void>();
+  int poolWrites = 0;
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (key == _poolKey && poolWrites++ == 0) await firstSave.future;
+    return super.setValue(valueType, key, value);
+  }
+}
 
 void main() {
   test('official generated source arrays support changing domain families', () {
@@ -24,6 +59,72 @@ void main() {
       isEmpty,
     );
   });
+
+  for (final automatic in [true, false]) {
+    testWidgets(
+      'a slow first source choice cannot override a newer tap (auto=$automatic)',
+      (tester) async {
+        tester.view.physicalSize = const Size(430, 930);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final previous = SharedPreferencesStorePlatform.instance;
+        final store = _DelayedSourceStore(automatic: automatic);
+        SharedPreferences.resetStatic();
+        SharedPreferencesStorePlatform.instance = store;
+        addTearDown(() {
+          if (!store.firstSave.isCompleted) store.firstSave.complete();
+          SharedPreferencesStorePlatform.instance = previous;
+          SharedPreferences.resetStatic();
+        });
+        final prefs = await SharedPreferences.getInstance();
+        final source = SourceController(prefs);
+        addTearDown(source.dispose);
+        final api = HgApi(baseUrl: _startSource);
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              Provider<HgApi>.value(value: api),
+              ChangeNotifierProvider.value(value: source),
+            ],
+            child: MaterialApp(
+              theme: buildHgTheme(Brightness.light),
+              home: const Scaffold(body: HgSourceEditorSheet()),
+            ),
+          ),
+        );
+        expect(source.automaticSelection, automatic);
+        expect(source.baseUrl, _startSource);
+        final first = find.widgetWithText(ListTile, 'alpha.example.test');
+        final last = find.widgetWithText(ListTile, 'beta.example.test');
+
+        await tester.tap(first);
+        await tester.pump();
+        expect(store.poolWrites, 1);
+        await tester.tap(last);
+        await tester.pump();
+        expect(source.baseUrl, _lastSource);
+        expect(store.firstSave.isCompleted, isFalse);
+
+        store.firstSave.complete();
+        await tester.pumpAndSettle();
+        expect(source.baseUrl, _lastSource);
+        expect(source.automaticSelection, isFalse);
+        expect(api.baseUrl, _lastSource);
+        expect(
+          find.descendant(of: last, matching: find.textContaining('正在使用')),
+          findsOneWidget,
+        );
+
+        await prefs.reload();
+        final reopened = SourceController(prefs);
+        addTearDown(reopened.dispose);
+        expect(reopened.baseUrl, _lastSource);
+        expect(reopened.automaticSelection, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   for (final size in [const Size(320, 700), const Size(844, 390)]) {
     testWidgets('source editor supports selection and manual input at $size', (
