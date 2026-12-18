@@ -151,8 +151,17 @@ class _PostsPageState extends State<PostsPage> {
               controller: _pageController,
               itemCount: _tabs.length,
               onPageChanged: (index) => setState(() => _tab = index),
-              itemBuilder: (context, index) =>
-                  _PostsFeedPane(key: ValueKey<int>(index), tabIndex: index),
+              itemBuilder: (context, index) {
+                final active = index == _tab;
+                return TickerMode(
+                  key: ValueKey<int>(index),
+                  enabled: active,
+                  child: ExcludeFocus(
+                    excluding: !active,
+                    child: _PostsFeedPane(tabIndex: index),
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -162,7 +171,7 @@ class _PostsPageState extends State<PostsPage> {
 }
 
 class _PostsFeedPane extends StatefulWidget {
-  const _PostsFeedPane({super.key, required this.tabIndex});
+  const _PostsFeedPane({required this.tabIndex});
 
   final int tabIndex;
 
@@ -170,7 +179,8 @@ class _PostsFeedPane extends StatefulWidget {
   State<_PostsFeedPane> createState() => _PostsFeedPaneState();
 }
 
-class _PostsFeedPaneState extends State<_PostsFeedPane> {
+class _PostsFeedPaneState extends State<_PostsFeedPane>
+    with AutomaticKeepAliveClientMixin<_PostsFeedPane> {
   final ScrollController _scroll = ScrollController();
   List<HgPost> _items = const [];
   int _page = 1;
@@ -180,6 +190,11 @@ class _PostsFeedPaneState extends State<_PostsFeedPane> {
   bool _loadMoreFailed = false;
   int _refreshRevision = 0;
   Object? _error;
+
+  // There are only three feeds; keep the pages and scroll position of each
+  // visited tab instead of restarting its first page on every switch.
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
@@ -282,6 +297,7 @@ class _PostsFeedPaneState extends State<_PostsFeedPane> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     return HgRefreshIndicator(
       onRefresh: () => _load(reset: true),
       child: CustomScrollView(

@@ -37,6 +37,20 @@ class _Api extends HgApi {
   }
 
   @override
+  Future<HgPage<HgPost>> postsByCategory(
+    String route, {
+    int page = 1,
+    int size = 20,
+  }) async => _page(1, [51], pages: 1);
+
+  @override
+  Future<HgPage<HgPost>> postsByTag(
+    String tag, {
+    int page = 1,
+    int size = 20,
+  }) async => _page(1, [71], pages: 1);
+
+  @override
   Future<HgPostDetail> post(int id) async =>
       HgPostDetail(post: _post(id), content: '<p>合成正文</p>');
 }
@@ -61,6 +75,37 @@ Future<ScrollController> _showFeed(WidgetTester tester, _Api api) async {
 }
 
 void main() {
+  testWidgets('returning to a community tab retains later pages and position', (
+    tester,
+  ) async {
+    final api = _Api();
+    final scroll = await _showFeed(tester, api);
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pump();
+    expect(api.pages, [1, 2]);
+    api.nextPage.complete(_page(2, [18, 19]));
+    await tester.pumpAndSettle();
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('社区合成文章 19').hitTestable(), findsWidgets);
+    final offset = scroll.position.pixels;
+    expect(offset, greaterThan(0));
+
+    await tester.tap(find.text('短剧剧评'));
+    await tester.pumpAndSettle();
+    expect(find.text('社区合成文章 71').hitTestable(), findsWidgets);
+    expect(find.text('社区合成文章 19').hitTestable(), findsNothing);
+
+    await tester.tap(find.text('推荐'));
+    await tester.pumpAndSettle();
+    expect(api.pages, [1, 2]);
+    expect(find.text('社区合成文章 19').hitTestable(), findsWidgets);
+    final feed = find.byKey(const PageStorageKey<String>('posts-0'));
+    final visible = tester.widget<CustomScrollView>(feed).controller!;
+    expect(visible.position.pixels, closeTo(offset, 1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('community keeps browsable articles when load more fails', (
     tester,
   ) async {
