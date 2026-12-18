@@ -6,9 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
+import 'package:guomu/hg/auth/app_controllers.dart';
 import 'package:guomu/hg/models/hg_download_models.dart';
 import 'package:guomu/hg/models/hg_models.dart';
 import 'package:guomu/hg/pages/downloads_page.dart';
+import 'package:guomu/hg/pages/settings_page.dart';
+import 'package:guomu/hg/services/hg_announcement_service.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
 import 'package:guomu/hg/utils/hg_download_manager.dart';
 import 'package:provider/provider.dart';
@@ -93,6 +96,23 @@ class _PreviewDownloads extends HgDownloadManager {
   }
 }
 
+class _ColdDownloads extends HgDownloadManager {
+  _ColdDownloads(super.api, super.prefs);
+
+  final localIndex = Completer<List<HgDownloadTask>>();
+  Future<void>? _restoreFuture;
+  List<HgDownloadTask> _restoredTasks = const [];
+
+  @override
+  List<HgDownloadTask> get tasks => _restoredTasks;
+
+  @override
+  Future<void> restore() => _restoreFuture ??= localIndex.future.then((tasks) {
+    _restoredTasks = tasks;
+    notifyListeners();
+  });
+}
+
 Future<_PreviewDownloads> _managerFor(HgDownloadTask task) {
   return _managerForTasks([task]);
 }
@@ -117,6 +137,77 @@ Widget _host(HgDownloadManager manager, HgApi api) {
 }
 
 void main() {
+  testWidgets(
+    'opening downloads before local restoration shows completed caches, not an empty tab',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final api = _FakeApi();
+      final downloads = _ColdDownloads(api, prefs);
+      addTearDown(downloads.dispose);
+      // Match application startup: local restoration is in progress before the
+      // Settings → My Downloads route is opened.
+      unawaited(downloads.restore());
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<HgApi>.value(value: api),
+            ChangeNotifierProvider(create: (_) => AuthController(api, prefs)),
+            ChangeNotifierProvider(create: (_) => SourceController(prefs)),
+            ChangeNotifierProvider(create: (_) => ThemeController(prefs)),
+            ChangeNotifierProvider(
+              create: (_) => HgAnnouncementController(prefs),
+            ),
+            ChangeNotifierProvider<HgDownloadManager>.value(value: downloads),
+          ],
+          child: MaterialApp(
+            theme: buildHgTheme(Brightness.light),
+            home: const SettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('我的下载').hitTestable());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(DownloadsPage), findsOneWidget);
+      expect(
+        find.text('没有进行中的下载'),
+        findsNothing,
+        reason: 'An unfinished index is not an empty download library',
+      );
+      expect(find.text('正在读取本地下载'), findsOneWidget);
+
+      downloads.localIndex.complete([
+        const HgDownloadTask(
+          videoId: 333,
+          title: '合成已缓存短剧',
+          cover: '',
+          state: '已缓存',
+          totalEpisodes: 1,
+          episodes: {
+            1: HgDownloadedEpisode(
+              number: 1,
+              directory: '',
+              manifestPath: '',
+              bytes: 16,
+              updatedAt: '',
+            ),
+          },
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('正在读取本地下载'), findsNothing);
+      expect(find.text('合成已缓存短剧').hitTestable(), findsOneWidget);
+      expect(find.text('没有进行中的下载'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final keepFirst in [true, false]) {
     testWidgets(
       'restored cache offers resume with ${keepFirst ? 'one missing file' : 'all files missing'}',

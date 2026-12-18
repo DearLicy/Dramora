@@ -22,7 +22,14 @@ class DownloadsPage extends StatefulWidget {
 }
 
 class _DownloadsPageState extends State<DownloadsPage> {
+  late final Future<void> _initialRestore;
   bool _checkingUpdates = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initialRestore = context.read<HgDownloadManager>().restore();
+  }
 
   Future<void> _checkUpdates() async {
     if (_checkingUpdates) return;
@@ -50,6 +57,40 @@ class _DownloadsPageState extends State<DownloadsPage> {
   @override
   Widget build(BuildContext context) {
     final manager = context.watch<HgDownloadManager>();
+    return FutureBuilder<void>(
+      future: _initialRestore,
+      builder: (context, snapshot) {
+        // Choose the initial tab only after the local index is ready. An
+        // in-progress restore doesn't mean the library has no cached dramas.
+        if (snapshot.connectionState == ConnectionState.done &&
+            !snapshot.hasError) {
+          return _buildLibrary(context, manager);
+        }
+        return Scaffold(
+          backgroundColor: context.hgSurfaceLow,
+          appBar: AppBar(title: const Text('我的下载')),
+          body: snapshot.hasError
+              ? const HgEmptyState(
+                  icon: Icons.error_outline_rounded,
+                  title: '无法读取下载记录',
+                  message: '请重启应用后再试。',
+                )
+              : const Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircularProgressIndicator(),
+                      SizedBox(height: 12),
+                      Text('正在读取本地下载'),
+                    ],
+                  ),
+                ),
+        );
+      },
+    );
+  }
+
+  Widget _buildLibrary(BuildContext context, HgDownloadManager manager) {
     final tasks = manager.tasks;
     final downloading = tasks
         .where((task) => !task.isComplete)
