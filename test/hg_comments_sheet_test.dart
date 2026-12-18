@@ -55,9 +55,29 @@ class _DelayedCommentsApi extends _CommentsApi {
   }
 }
 
+class _CommentInteractionsApi extends _CommentsApi {
+  final replies = Completer<HgCommentPage>();
+  final likeResponse = Completer<void>();
+  final actions = <(int, bool)>[];
+
+  @override
+  Future<HgCommentPage> commentReplies(
+    int videoId,
+    int commentId, {
+    int page = 1,
+    int size = 20,
+  }) => replies.future;
+
+  @override
+  Future<void> likeComment(int videoId, int commentId, bool liked) {
+    actions.add((commentId, liked));
+    return likeResponse.future;
+  }
+}
+
 Future<void> _showSignedInComposer(
   WidgetTester tester,
-  _DelayedCommentsApi api,
+  _CommentsApi api,
 ) async {
   const user = HgUser(id: 33, username: 'reader', nickname: '测试用户');
   SharedPreferences.setMockInitialValues({
@@ -88,6 +108,63 @@ Future<void> _showSignedInComposer(
 }
 
 void main() {
+  for (final fails in [false, true]) {
+    testWidgets(
+      'opening replies preserves ${fails ? 'independent like rollback' : 'a confirmed like'}',
+      (tester) async {
+        final api = _CommentInteractionsApi();
+        await _showSignedInComposer(tester, api);
+        final like = find.byKey(const ValueKey('hg-comment-like-1'));
+        final replies = find.byKey(const ValueKey('hg-comment-replies-1'));
+        Finder likeCount(String label) =>
+            find.descendant(of: like, matching: find.text(label));
+        Finder likeIcon(IconData icon) =>
+            find.descendant(of: like, matching: find.byIcon(icon));
+        const replyText = '这一条是合成回复';
+
+        await tester.tap(replies);
+        await tester.pump();
+        await tester.tap(like);
+        await tester.pump();
+        expect(api.actions, [(1, true)]);
+        expect(likeCount('13'), findsOneWidget);
+        if (!fails) {
+          api.likeResponse.complete();
+          await tester.pump();
+        }
+
+        api.replies.complete(
+          const HgCommentPage(
+            items: [
+              HgComment(
+                id: 2,
+                userId: 8,
+                nickname: '合成读者',
+                text: replyText,
+                time: '刚刚',
+              ),
+            ],
+            pagination: HgPagination(total: 1),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(replyText, findRichText: true), findsOneWidget);
+        if (fails) {
+          api.likeResponse.completeError(const HgApiException('模拟点赞失败'));
+          await tester.pumpAndSettle();
+          expect(likeCount('12'), findsOneWidget);
+          expect(likeIcon(Icons.favorite_border_rounded), findsOneWidget);
+          expect(find.text(replyText, findRichText: true), findsOneWidget);
+          expect(find.text('模拟点赞失败'), findsOneWidget);
+        } else {
+          expect(likeCount('13'), findsOneWidget);
+          expect(likeIcon(Icons.favorite_rounded), findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('a sent comment does not clear the next draft or its focus', (
     tester,
   ) async {

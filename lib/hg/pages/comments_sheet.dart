@@ -165,15 +165,25 @@ class _CommentsSheetState extends State<CommentsSheet> {
 
   Future<void> _toggleLike(HgComment comment) async {
     final nextLiked = !comment.isLiked;
+    var optimistic = false;
+    void restoreLike() {
+      if (!optimistic) return;
+      _updateComment(
+        comment.id,
+        isLiked: comment.isLiked,
+        likeCount: comment.likeCount,
+      );
+    }
+
     try {
       final updated = await runAuthenticated(context, () async {
         if (!mounted) return false;
         HapticFeedback.selectionClick();
-        _replaceComment(
-          comment.copyWith(
-            isLiked: nextLiked,
-            likeCount: math.max(0, comment.likeCount + (nextLiked ? 1 : -1)),
-          ),
+        optimistic = true;
+        _updateComment(
+          comment.id,
+          isLiked: nextLiked,
+          likeCount: math.max(0, comment.likeCount + (nextLiked ? 1 : -1)),
         );
         await context.read<HgApi>().likeComment(
           widget.videoId,
@@ -182,19 +192,34 @@ class _CommentsSheetState extends State<CommentsSheet> {
         );
         return true;
       });
-      if (updated != true && mounted) _replaceComment(comment);
+      if (updated != true && mounted) restoreLike();
     } catch (error) {
       if (!mounted) return;
-      _replaceComment(comment);
+      restoreLike();
       showHgSnack(context, cleanError(error));
     }
   }
 
-  void _replaceComment(HgComment comment) {
+  void _updateComment(
+    int id, {
+    bool? isLiked,
+    int? likeCount,
+    List<HgComment>? replies,
+  }) {
     if (!mounted) return;
     setState(() {
+      // Replies and likes can finish in either order. Only replace fields
+      // affected by this operation on the latest copy of the comment.
       _items = _items
-          .map((item) => item.id == comment.id ? comment : item)
+          .map(
+            (item) => item.id == id
+                ? item.copyWith(
+                    isLiked: isLiked,
+                    likeCount: likeCount,
+                    replies: replies,
+                  )
+                : item,
+          )
           .toList(growable: false);
     });
   }
@@ -202,7 +227,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
   Future<void> _toggleReplies(HgComment comment) async {
     HapticFeedback.selectionClick();
     if (comment.replies.isNotEmpty) {
-      _replaceComment(comment.copyWith(replies: const []));
+      _updateComment(comment.id, replies: const []);
       return;
     }
     if (_loadingReplies.contains(comment.id)) return;
@@ -214,7 +239,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
         size: 30,
       );
       if (!mounted) return;
-      _replaceComment(comment.copyWith(replies: page.items));
+      _updateComment(comment.id, replies: page.items);
     } catch (error) {
       if (mounted) showHgSnack(context, cleanError(error));
     } finally {
