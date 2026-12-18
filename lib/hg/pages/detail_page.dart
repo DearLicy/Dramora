@@ -328,6 +328,11 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
             episodes.any((episode) => episode.number == historyEpisode));
     final firstEpisode = episodes.isEmpty ? 1 : episodes.first.number;
     final favorite = context.watch<AuthController>().isFavorite(widget.videoId);
+    final showRetry = !_loading && detail == null && _error != null;
+    final canPlay =
+        _historyReady &&
+        detail != null &&
+        (!_loading || identical(detail, _cachedDetail));
 
     return Scaffold(
       bottomNavigationBar: SafeArea(
@@ -381,13 +386,14 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
               const SizedBox(width: 12),
               Expanded(
                 child: FilledButton.icon(
-                  key: const ValueKey('hg-detail-play'),
-                  onPressed:
-                      !_historyReady ||
-                          detail == null ||
-                          (_loading && !identical(detail, _cachedDetail))
-                      ? null
-                      : _play,
+                  key: ValueKey(
+                    showRetry ? 'hg-detail-retry' : 'hg-detail-play',
+                  ),
+                  onPressed: showRetry
+                      ? _load
+                      : canPlay
+                      ? _play
+                      : null,
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(0, 50),
                     backgroundColor: HgColors.orange,
@@ -396,9 +402,16 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
                       borderRadius: BorderRadius.circular(16),
                     ),
                   ),
-                  icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                  icon: Icon(
+                    showRetry
+                        ? Icons.refresh_rounded
+                        : Icons.play_arrow_rounded,
+                    size: 22,
+                  ),
                   label: Text(
-                    detail == null
+                    showRetry
+                        ? '重试加载'
+                        : detail == null
                         ? '加载中…'
                         : canResume
                         ? '继续观看 · 第 $historyEpisode 集'

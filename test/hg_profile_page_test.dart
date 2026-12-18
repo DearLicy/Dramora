@@ -207,24 +207,32 @@ class _FavoriteShellApi extends _HistoryShellApi {
 
   bool collected;
   int reads = 0;
+  final videoReads = <int>[];
   final writes = <(int, bool)>[];
   Completer<void>? nextWrite;
   Completer<HgPage<HgPlaylistItem>>? nextRead;
+  Completer<HgVideoDetail>? nextVideoRead;
 
   @override
   Future<HgHomeData> home() async =>
       const HgHomeData(featured: [_collectionCard]);
 
   @override
-  Future<HgVideoDetail> video(int id) async => HgVideoDetail.fromJson({
-    'id': _collectionCard.id,
-    'title': _collectionCard.title,
-    'cover': '',
-    'episode_count': 1,
-    'episodes': [
-      {'ep_num': 1},
-    ],
-  });
+  Future<HgVideoDetail> video(int id) async {
+    videoReads.add(id);
+    final pending = nextVideoRead;
+    nextVideoRead = null;
+    if (pending != null) return pending.future;
+    return HgVideoDetail.fromJson({
+      'id': _collectionCard.id,
+      'title': _collectionCard.title,
+      'cover': '',
+      'episode_count': 1,
+      'episodes': [
+        {'ep_num': 1},
+      ],
+    });
+  }
 
   @override
   Future<void> collect(int videoId, bool on) async {
@@ -548,6 +556,62 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'a favorite detail can be retried from the dock after initial 503',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 620);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final api = _FavoriteShellApi(collected: true);
+      await _mountHistoryShell(tester, apiOverride: api, favorites: {78});
+      await tester.tap(_collectionsProfile);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_favoriteInProfile);
+      final firstLoad = Completer<HgVideoDetail>();
+      api.nextVideoRead = firstLoad;
+      await tester.tap(_favoriteInProfile);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final detail = find.byType(DramaDetailPage);
+      final dock = find.byKey(const ValueKey('hg-detail-action-dock'));
+      Finder dockButton(String label) => find.descendant(
+        of: dock,
+        matching: find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+        ),
+      );
+      final loading = dockButton('加载中…');
+      expect(detail, findsOneWidget);
+      expect(api.videoReads, [78]);
+      expect(tester.widget<FilledButton>(loading).onPressed, isNull);
+
+      firstLoad.completeError(const HgApiException('详情暂时不可用', statusCode: 503));
+      await tester.pumpAndSettle();
+      final retry = dockButton('重试加载').hitTestable();
+      expect(retry, findsOneWidget, reason: '首屏的固定操作栏必须在请求已失败时提供可点击的重试');
+      expect(loading, findsNothing);
+      expect(api.videoReads, [78]);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+
+      expect(api.videoReads, [78, 78]);
+      expect(detail, findsOneWidget);
+      expect(dockButton('立即播放 · 第 1 集').hitTestable(), findsOneWidget);
+      expect(
+        tester.widget<FilledButton>(dockButton('立即播放 · 第 1 集')).onPressed,
+        isNotNull,
+      );
+
+      await _backFromFavoriteDetail(tester);
+      expect(_favoriteInProfile, findsOneWidget);
+      expect(api.writes, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('late collection writes and reads respect the visible choice', (
     tester,
