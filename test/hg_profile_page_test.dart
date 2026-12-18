@@ -6,8 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/auth/app_controllers.dart';
 import 'package:guomu/hg/models/hg_models.dart';
+import 'package:guomu/hg/pages/edit_profile_sheet.dart';
 import 'package:guomu/hg/pages/profile_page.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
+import 'package:guomu/hg/utils/hg_format.dart';
 import 'package:guomu/hg/utils/hg_local_history.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -35,6 +37,26 @@ class _ProfileApi extends HgApi {
 
   @override
   Future<int> unreadMessageCount() async => 0;
+}
+
+class _EditProfileApi extends _ProfileApi {
+  final saves = <({String nickname, String sign, String color})>[];
+
+  @override
+  Future<HgUser> updateProfile({
+    required String nickname,
+    required String sign,
+    required String avatarColor,
+  }) async {
+    saves.add((nickname: nickname, sign: sign, color: avatarColor));
+    return HgUser(
+      id: 42,
+      username: 'synthetic',
+      nickname: nickname,
+      sign: sign,
+      avatarColor: avatarColor,
+    );
+  }
 }
 
 class _DelayedProfileApi extends _ProfileApi {
@@ -70,6 +92,65 @@ Future<void> _pumpProfile(
 }
 
 void main() {
+  for (final selectSwatch in [false, true]) {
+    testWidgets(
+      'profile save ${selectSwatch ? 'uses chosen' : 'preserves default'} avatar color',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        const user = HgUser(
+          id: 42,
+          username: 'synthetic',
+          nickname: '合成昵称',
+          sign: '合成签名',
+        );
+        SharedPreferences.setMockInitialValues({
+          'guomu.hg.token': 'synthetic-profile',
+          'guomu.hg.user': jsonEncode(user.toJson()),
+        });
+        final prefs = await SharedPreferences.getInstance();
+        final api = _EditProfileApi();
+        await _pumpProfile(tester, api: api, prefs: prefs);
+        await tester.tap(find.byKey(const ValueKey('hg-profile-avatar')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('编辑资料'));
+        await tester.pumpAndSettle();
+        if (selectSwatch) {
+          final swatch = find.byWidgetPredicate((widget) {
+            if (widget is! AnimatedContainer) return false;
+            final decoration = widget.decoration;
+            return decoration is BoxDecoration &&
+                decoration.shape == BoxShape.circle &&
+                decoration.color == colorFromHex(kHgAvatarPalette.last);
+          });
+          await tester.ensureVisible(swatch);
+          await tester.tap(swatch);
+          await tester.pumpAndSettle();
+        }
+        final nickname = find.byType(TextFormField).first;
+        await tester.ensureVisible(nickname);
+        await tester.enterText(nickname, '修改后的昵称');
+        final save = find.text('保存资料');
+        await tester.ensureVisible(save);
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+
+        final color = selectSwatch ? kHgAvatarPalette.last : user.avatarColor;
+        expect(api.saves, [
+          (nickname: '修改后的昵称', sign: user.sign, color: color),
+        ]);
+        expect(
+          prefs.getString('guomu.hg.user'),
+          contains('"avatar_color":"$color"'),
+        );
+        expect(find.text('保存资料'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   for (final fails in [false, true]) {
     testWidgets(
       'history ignores a late collections ${fails ? 'error' : 'result'}',

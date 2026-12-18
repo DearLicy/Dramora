@@ -64,10 +64,8 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
     super.initState();
     _nickname = TextEditingController(text: widget.user.nickname);
     _sign = TextEditingController(text: widget.user.sign);
-    final current = widget.user.avatarColor.toUpperCase();
-    _avatarColor = kHgAvatarPalette.contains(current)
-        ? current
-        : kHgAvatarPalette.first;
+    // Saving another field must not replace an existing off-palette color.
+    _avatarColor = widget.user.avatarColor;
   }
 
   @override
@@ -156,7 +154,8 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
                   itemCount: kHgAvatarPalette.length,
                   itemBuilder: (context, index) {
                     final colorHex = kHgAvatarPalette[index];
-                    final selected = colorHex == _avatarColor;
+                    final selected =
+                        colorHex == _avatarColor.trim().toUpperCase();
                     return GestureDetector(
                       onTap: () {
                         HapticFeedback.selectionClick();
