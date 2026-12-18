@@ -474,46 +474,40 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
           color: context.hgSurface,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    message.title,
-                    style: TextStyle(
-                      color: context.hgOnSurface,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  if (message.time.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      message.time,
-                      style: TextStyle(color: context.hgMuted, fontSize: 11),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
                 child: Text(
-                  _plainMessage(message.content),
+                  message.title,
                   style: TextStyle(
-                    color: context.hgOnSurface.withValues(alpha: 0.78),
-                    fontSize: 14.5,
-                    height: 1.75,
+                    color: context.hgOnSurface,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
-            ),
-          ],
+              if (message.time.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  message.time,
+                  style: TextStyle(color: context.hgMuted, fontSize: 11),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Text(
+                _plainMessage(message.content),
+                style: TextStyle(
+                  color: context.hgOnSurface.withValues(alpha: 0.78),
+                  fontSize: 14.5,
+                  height: 1.75,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

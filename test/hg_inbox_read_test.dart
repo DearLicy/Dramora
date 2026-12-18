@@ -19,17 +19,18 @@ const _message = HgUserMessage(
 );
 
 class _InboxApi extends HgApi {
-  _InboxApi() : super(baseUrl: 'https://example.test');
+  _InboxApi({this.message = _message}) : super(baseUrl: 'https://example.test');
 
+  final HgUserMessage message;
   final reads = <({int id, Completer<void> response})>[];
 
   @override
   Future<HgPage<HgUserMessage>> myMessages({
     int page = 1,
     int size = 30,
-  }) async => const HgPage(
-    items: [_message],
-    pagination: HgPagination(page: 1, pages: 1, size: 50, total: 1),
+  }) async => HgPage(
+    items: [message],
+    pagination: const HgPagination(page: 1, pages: 1, size: 50, total: 1),
   );
 
   @override
@@ -86,8 +87,13 @@ class _PagedInboxApi extends _InboxApi {
   }
 }
 
-Future<void> _showInbox(WidgetTester tester, _InboxApi api) async {
-  tester.view.physicalSize = const Size(390, 844);
+Future<void> _showInbox(
+  WidgetTester tester,
+  _InboxApi api, {
+  Size viewport = const Size(390, 844),
+  double textScale = 1,
+}) async {
+  tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -101,6 +107,12 @@ Future<void> _showInbox(WidgetTester tester, _InboxApi api) async {
       ],
       child: MaterialApp(
         theme: buildHgTheme(Brightness.light),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
         home: const MyMessagesPage(),
       ),
     ),
@@ -188,6 +200,54 @@ void main() {
     expect(find.text(_older.title), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'a long message title scrolls with its body on a compact large-text screen',
+    (tester) async {
+      final message = HgUserMessage(
+        id: 27,
+        title: List.filled(4, '【系统通知】离线下载和社区公告更新详情，请查看完整使用说明。').join(),
+        content: '正文结尾：原来的本机下载与观看记录仍可保留。',
+        time: '2026-12-18 22:00',
+        isRead: true,
+      );
+      final api = _InboxApi(message: message);
+      await _showInbox(
+        tester,
+        api,
+        viewport: const Size(320, 640),
+        textScale: 2,
+      );
+      await tester.tap(find.text(message.title).hitTestable());
+      await tester.pumpAndSettle();
+
+      expect(_sheet, findsOneWidget);
+      expect(tester.takeException(), isNull);
+      final title = find.descendant(
+        of: _sheet,
+        matching: find.text(message.title),
+      );
+      final body = find.descendant(
+        of: _sheet,
+        matching: find.text(message.content),
+      );
+      final viewport = find.descendant(
+        of: _sheet,
+        matching: find.byType(Scrollable),
+      );
+      expect(title, findsOneWidget);
+      expect(tester.widget<Text>(title).maxLines, isNull);
+      expect(viewport, findsOneWidget);
+
+      await tester.scrollUntilVisible(body, 150, scrollable: viewport);
+      await tester.pumpAndSettle();
+      expect(body.hitTestable(), findsOneWidget);
+      expect(api.reads, isEmpty);
+      await _close(tester);
+      expect(find.text(message.title).hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('opening a message never waits for the read receipt', (
     tester,
