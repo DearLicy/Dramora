@@ -113,6 +113,7 @@ class _HomePageState extends State<HomePage> {
   List<HgVideoCategory> _categories = _fallbackCategories;
   HgHomeData _home = const HgHomeData();
   bool _loading = true;
+  Future<void>? _activeLoad;
   int _unreadMessages = 0;
   bool _lastLoggedIn = false;
   Object? _error;
@@ -129,67 +130,69 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load() =>
+      _activeLoad ??= _loadSections().whenComplete(() => _activeLoad = null);
+
+  Future<T?> _readSection<T>(Future<T> Function() load) async {
+    try {
+      return await load();
+    } catch (_) {
+      // A failed section should not prevent the other feeds from appearing.
+      return null;
+    }
+  }
+
+  Future<void> _loadSections() async {
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final api = context.read<HgApi>();
-      final homeFuture = api.home();
-      final newestFuture = api.feed(size: 12, sort: 'new');
-      final rankFuture = api.rank('hot');
-      final topicsFuture = api.topics(size: 12);
-      final categoriesFuture = api.videoCategories();
-      HgHomeData home = const HgHomeData();
-      try {
-        home = await homeFuture;
-      } catch (_) {
-        // 首页组件接口失败时仍保留推荐流。
-      }
-      HgPage<HgVideoCard>? newest;
-      try {
-        newest = await newestFuture;
-      } catch (_) {
-        // 上新接口失败时用首页组件里的最新数据兜底。
-      }
-      List<HgRankItem> hotRank = const [];
-      try {
-        hotRank = await rankFuture;
-      } catch (_) {
-        // 榜单失败不影响首页其他区块。
-      }
-      List<HgTopic> topics = const [];
-      try {
-        topics = (await topicsFuture).items;
-      } catch (_) {
-        // 专题失败不影响首页其他区块。
-      }
-      List<HgVideoCategory> categories;
-      try {
-        categories =
-            (await categoriesFuture)
-                .where((item) => item.isAvailable)
-                .toList(growable: false)
-              ..sort((a, b) {
-                const order = {'ai-duanju': 0, 'ai-manju': 1};
-                return (order[a.route] ?? 99).compareTo(order[b.route] ?? 99);
-              });
-      } catch (_) {
-        categories = _fallbackCategories;
-      }
+      // Subscribe to each request as it starts, including those that might
+      // fail before the slower requests finish.
+      final homeRequest = _readSection(api.home);
+      final newestRequest = _readSection(() => api.feed(size: 12, sort: 'new'));
+      final ranking = _readSection(() => api.rank('hot'));
+      final topics = _readSection(() => api.topics(size: 12));
+      final categories = _readSection(() async {
+        final available = (await api.videoCategories())
+            .where((item) => item.isAvailable)
+            .toList();
+        const order = {'ai-duanju': 0, 'ai-manju': 1};
+        available.sort(
+          (a, b) => (order[a.route] ?? 99).compareTo(order[b.route] ?? 99),
+        );
+        return available.isEmpty ? _fallbackCategories : available;
+      });
+
+      final home = await homeRequest;
+      final newest = await newestRequest;
       if (!mounted) return;
       setState(() {
-        _home = home;
-        _categories = categories.isEmpty ? _fallbackCategories : categories;
-        _latest = newest == null || newest.items.isEmpty
-            ? home.latest
-            : newest.items;
-        _hotRank = hotRank;
-        _topics = topics;
+        if (home != null) _home = home;
+        if (newest != null && newest.items.isNotEmpty) {
+          _latest = newest.items;
+        } else if (home != null) {
+          _latest = home.latest;
+        }
       });
       unawaited(_enrichBanners(api));
       unawaited(_warmContent(api));
+
+      Future<void> showWhenReady<T>(
+        Future<T?> request,
+        ValueChanged<T> apply,
+      ) async {
+        final data = await request;
+        if (data != null && mounted) setState(() => apply(data));
+      }
+
+      await Future.wait([
+        showWhenReady(ranking, (items) => _hotRank = items),
+        showWhenReady(topics, (page) => _topics = page.items),
+        showWhenReady(categories, (items) => _categories = items),
+      ]);
     } catch (error) {
       if (mounted) setState(() => _error = error);
     } finally {

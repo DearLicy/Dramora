@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
@@ -80,7 +82,115 @@ class _HomeApi extends HgApi {
   }) async => HgPage.fromJson({'items': []}, HgVideoCard.fromJson);
 }
 
+class _DeferredHomeApi extends _HomeApi {
+  _DeferredHomeApi({this.delayOverview = false});
+
+  final bool delayOverview;
+  final overview = Completer<HgHomeData>();
+  final ranking = Completer<List<HgRankItem>>();
+  final topicList = Completer<HgPage<HgTopic>>();
+
+  @override
+  Future<HgHomeData> home() => delayOverview ? overview.future : super.home();
+
+  @override
+  Future<List<HgRankItem>> rank(String kind) => ranking.future;
+
+  @override
+  Future<HgPage<HgTopic>> topics({int page = 1, int size = 12}) =>
+      topicList.future;
+}
+
+Future<void> _mountDeferredHome(WidgetTester tester, HgApi api) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: [
+        Provider<HgApi>.value(value: api),
+        ChangeNotifierProvider(create: (_) => AuthController(api, prefs)),
+        ChangeNotifierProvider<HgDownloadManager>(
+          create: (_) => HgDownloadManager(api, prefs),
+        ),
+      ],
+      child: const MaterialApp(home: Scaffold(body: HomePage())),
+    ),
+  );
+  await tester.pump();
+}
+
 void main() {
+  testWidgets('home content and search open before slow optional sections', (
+    tester,
+  ) async {
+    final api = _DeferredHomeApi();
+    await _mountDeferredHome(tester, api);
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('精选推荐'), findsOneWidget);
+    final search = find.text('搜索短剧、演员或题材');
+    expect(search.hitTestable(), findsOneWidget);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    final searchPage = find.byType(SearchPage);
+    expect(searchPage, findsOneWidget);
+    Navigator.of(tester.element(searchPage)).pop();
+    await tester.pumpAndSettle();
+
+    api.topicList.complete(
+      HgPage.fromJson({
+        'items': [
+          {'id': 47, 'title': '合成的晚到专题', 'slug': 'later-topic'},
+        ],
+      }, HgTopic.fromJson),
+    );
+    await tester.pumpAndSettle();
+    expect(api.ranking.isCompleted, isFalse);
+
+    final scrollable = find
+        .descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('专题推荐'),
+      280,
+      scrollable: scrollable,
+    );
+    expect(find.text('专题推荐').hitTestable(), findsOneWidget);
+    // The card and its cover fallback both expose the topic name.
+    expect(find.text('合成的晚到专题'), findsWidgets);
+
+    api.ranking.completeError(const HgApiException('合成榜单请求失败'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'optional failures are handled even before the overview arrives',
+    (tester) async {
+      final api = _DeferredHomeApi(delayOverview: true);
+      await _mountDeferredHome(tester, api);
+      api.ranking.completeError(const HgApiException('合成榜单请求失败'));
+      api.topicList.completeError(const HgApiException('合成专题请求失败'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.takeException(), isNull);
+
+      api.overview.complete(HgHomeData(featured: [_card(31)]));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('搜索短剧、演员或题材'), findsOneWidget);
+      expect(find.text('精选推荐'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'home search and section actions fit at large system text sizes',
     (tester) async {
