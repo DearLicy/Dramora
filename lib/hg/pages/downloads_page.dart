@@ -15,7 +15,9 @@ import 'detail_page.dart';
 import '../widgets/hg_pressable.dart';
 
 class DownloadsPage extends StatefulWidget {
-  const DownloadsPage({super.key});
+  const DownloadsPage({super.key, this.notificationVideoId});
+
+  final int? notificationVideoId;
 
   @override
   State<DownloadsPage> createState() => _DownloadsPageState();
@@ -96,6 +98,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
 
   Widget _buildLibrary(BuildContext context, HgDownloadManager manager) {
     final tasks = manager.tasks;
+    final notificationVideoId = widget.notificationVideoId;
     final downloading = tasks
         .where((task) => !task.isComplete)
         .toList(growable: false);
@@ -148,19 +151,44 @@ class _DownloadsPageState extends State<DownloadsPage> {
             ],
           ),
         ),
-        body: TabBarView(
+        body: Column(
           children: [
-            _DownloadTaskList(
-              tasks: downloading,
-              manager: manager,
-              emptyTitle: '没有进行中的下载',
-              emptyMessage: '在短剧详情页点击“缓存全集”，这里会显示下载进度。',
-            ),
-            _DownloadTaskList(
-              tasks: downloaded,
-              manager: manager,
-              emptyTitle: '还没有已下载短剧',
-              emptyMessage: '缓存完成的内容会出现在这里，离线也可以继续观看。',
+            if (notificationVideoId != null &&
+                manager.taskFor(notificationVideoId) == null)
+              MaterialBanner(
+                content: Semantics(
+                  liveRegion: true,
+                  child: const Text('通知对应的下载记录已不存在'),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            DramaDetailPage(videoId: notificationVideoId),
+                      ),
+                    ),
+                    child: const Text('查看原短剧'),
+                  ),
+                ],
+              ),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  _DownloadTaskList(
+                    tasks: downloading,
+                    manager: manager,
+                    emptyTitle: '没有进行中的下载',
+                    emptyMessage: '在短剧详情页点击“缓存全集”，这里会显示下载进度。',
+                  ),
+                  _DownloadTaskList(
+                    tasks: downloaded,
+                    manager: manager,
+                    emptyTitle: '还没有已下载短剧',
+                    emptyMessage: '缓存完成的内容会出现在这里，离线也可以继续观看。',
+                  ),
+                ],
+              ),
             ),
           ],
         ),

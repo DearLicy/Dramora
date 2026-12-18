@@ -234,6 +234,29 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
 
+      // An old download notification can outlive its local task.
+      // Keep other cached titles usable without trying the network.
+      await _tapNotification(tester, 'download:77');
+      await _tapNotification(tester, 'download:77');
+      await tester.pumpAndSettle();
+      expect(find.byType(DownloadsPage), findsOneWidget);
+      expect(detail, findsNothing);
+      expect(find.text('通知对应的下载记录已不存在'), findsOneWidget);
+      expect(find.text('仅在本机缓存的短剧').hitTestable(), findsOneWidget);
+      expect(api.videoRequests, [12, 13]);
+
+      // A deliberate request can still reopen the original online detail.
+      await tester.tap(find.text('查看原短剧'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<DramaDetailPage>(detail).videoId, 77);
+      expect(api.videoRequests, [12, 13, 77]);
+      await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(DownloadsPage), findsNothing);
+      expect(detail, findsNothing);
+
       await _tapNotification(tester, 'drama:19');
       await _tapNotification(tester, 'drama:19');
       await tester.pump();
@@ -241,7 +264,7 @@ void main() {
       expect(detail, findsOneWidget);
       expect(tester.widget<DramaDetailPage>(detail).videoId, 19);
       expect(find.text('收到追更的短剧'), findsWidgets);
-      expect(api.videoRequests, [12, 13, 19]);
+      expect(api.videoRequests, [12, 13, 77, 19]);
 
       await tester.pump(const Duration(seconds: 3));
       expect(tester.takeException(), isNull);

@@ -278,7 +278,7 @@ class _RootShellState extends State<RootShell>
     if (kind == 'drama' || kind == 'download') {
       final videoId = int.tryParse(id, radix: 10);
       if (videoId != null && videoId > 0) {
-        await _openNotificationDrama(videoId, showProgress: kind == 'download');
+        await _openNotificationDrama(videoId, fromDownload: kind == 'download');
       }
       return;
     }
@@ -302,7 +302,7 @@ class _RootShellState extends State<RootShell>
 
   Future<void> _openNotificationDrama(
     int videoId, {
-    required bool showProgress,
+    required bool fromDownload,
   }) async {
     final downloads = context.read<HgDownloadManager>();
     // After a cold launch the download index may still be restoring.
@@ -314,14 +314,16 @@ class _RootShellState extends State<RootShell>
     if (!mounted) return;
     final task = downloads.taskFor(videoId);
     final hasLocalEpisodes = task?.episodes.isNotEmpty == true;
-    final openDownloads = showProgress && task != null && !hasLocalEpisodes;
+    // A stale download notification should still open the offline library,
+    // not make an unexpected network request for a removed download.
+    final openDownloads = fromDownload && !hasLocalEpisodes;
     final destination = (videoId, openDownloads);
     if (!_openNotificationDramas.add(destination)) return;
     try {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => openDownloads
-              ? const DownloadsPage()
+              ? DownloadsPage(notificationVideoId: videoId)
               : DramaDetailPage(
                   videoId: videoId,
                   downloadTask: hasLocalEpisodes ? task : null,
