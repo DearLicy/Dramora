@@ -224,6 +224,70 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('refresh discards an older page of the same tag', (tester) async {
+    final pending = Completer<HgPage<HgVideoCard>>();
+    var laterRequests = 0;
+    final api = _TagsApi(
+      feedPage: (page) async {
+        if (page == 1) {
+          return HgPage<HgVideoCard>(
+            items: [
+              for (var id = 1; id <= 12; id++)
+                HgVideoCard(id: id, title: '合成城市故事 $id', cover: ''),
+            ],
+            pagination: const HgPagination(page: 1, pages: 2),
+          );
+        }
+        if (++laterRequests == 1) return pending.future;
+        return const HgPage<HgVideoCard>(
+          items: [HgVideoCard(id: 61, title: '当前第二页短剧', cover: '')],
+          pagination: HgPagination(page: 2, pages: 2),
+        );
+      },
+    );
+    await _openTagDirectory(tester, api);
+    await tester.tap(find.text('现代题材'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('都市故事'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TagFeedPage), findsOneWidget);
+    expect(api.requestedTagPages, [1]);
+
+    final list = find.byType(CustomScrollView);
+    final scroll = tester.widget<CustomScrollView>(list).controller!;
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pump();
+    expect(api.requestedTagPages, [1, 2]);
+
+    scroll.jumpTo(0);
+    await tester.pump();
+    await tester.drag(list, const Offset(0, 360));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(api.requestedTagPages, [1, 2, 1]);
+    expect(pending.isCompleted, isFalse);
+
+    pending.complete(
+      const HgPage<HgVideoCard>(
+        items: [HgVideoCard(id: 51, title: '过期第二页短剧', cover: '')],
+        pagination: HgPagination(page: 2, pages: 2),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('12 部'), findsOneWidget);
+    expect(api.requestedTagPages, [1, 2, 1]);
+
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(api.requestedTagPages, [1, 2, 1, 2]);
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('当前第二页短剧').hitTestable(), findsWidgets);
+    expect(find.text('过期第二页短剧'), findsNothing);
+    expect(find.text('已经到底了'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'hot tags survive directory failure and retry restores categories',
     (tester) async {

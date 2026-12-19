@@ -25,6 +25,7 @@ class _TagFeedPageState extends State<TagFeedPage> {
   int _pages = 1;
   bool _loading = true;
   bool _loadingMore = false;
+  int _listGeneration = 0;
   Object? _error;
 
   @override
@@ -46,8 +47,10 @@ class _TagFeedPageState extends State<TagFeedPage> {
   }
 
   Future<void> _load() async {
+    final generation = ++_listGeneration;
     setState(() {
       _loading = true;
+      _loadingMore = false;
       _error = null;
     });
     try {
@@ -56,21 +59,26 @@ class _TagFeedPageState extends State<TagFeedPage> {
         page: 1,
         size: 24,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _listGeneration) return;
       setState(() {
         _videos = page.items;
         _page = page.pagination.page;
         _pages = page.pagination.pages;
       });
     } catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (mounted && generation == _listGeneration) {
+        setState(() => _error = error);
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && generation == _listGeneration) {
+        setState(() => _loading = false);
+      }
     }
   }
 
   Future<void> _loadMore() async {
     if (_loading || _loadingMore || _page >= _pages) return;
+    final generation = _listGeneration;
     setState(() => _loadingMore = true);
     try {
       final page = await context.read<HgApi>().videosByTag(
@@ -78,7 +86,7 @@ class _TagFeedPageState extends State<TagFeedPage> {
         page: _page + 1,
         size: 24,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _listGeneration) return;
       setState(() {
         _videos = [
           ..._videos,
@@ -90,9 +98,13 @@ class _TagFeedPageState extends State<TagFeedPage> {
         _pages = page.pagination.pages;
       });
     } catch (error) {
-      if (mounted) showHgSnack(context, cleanError(error));
+      if (mounted && generation == _listGeneration) {
+        showHgSnack(context, cleanError(error));
+      }
     } finally {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && generation == _listGeneration) {
+        setState(() => _loadingMore = false);
+      }
     }
   }
 
