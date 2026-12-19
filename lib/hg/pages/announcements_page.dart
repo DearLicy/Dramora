@@ -102,13 +102,11 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
             if (announcements.isEmpty) ...[
               if (error == null)
                 waitingForFeed
-                    ? const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 32),
-                        child: Center(
-                          child: Semantics(
-                            liveRegion: true,
-                            child: Text('正在获取公告…'),
-                          ),
+                    ? Semantics(
+                        liveRegion: true,
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 32),
+                          child: Center(child: Text('正在获取公告…')),
                         ),
                       )
                     : const _AnnouncementEmpty(),
