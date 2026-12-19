@@ -98,6 +98,22 @@ class _PreviewDownloads extends HgDownloadManager {
   }
 }
 
+class _ClearDownloads extends _PreviewDownloads {
+  _ClearDownloads(SharedPreferences prefs, List<HgDownloadTask> tasks)
+    : super(_FakeApi(), prefs, tasks);
+
+  final attempts = <Completer<void>>[];
+
+  @override
+  Future<void> clear() async {
+    final result = Completer<void>();
+    attempts.add(result);
+    await result.future;
+    _previewTasks.clear();
+    notifyListeners();
+  }
+}
+
 class _ColdDownloads extends HgDownloadManager {
   _ColdDownloads(super.api, super.prefs);
 
@@ -451,6 +467,97 @@ void main() {
         pending.complete();
         await tester.pumpAndSettle();
       }
+    }
+  });
+
+  testWidgets('clearing downloads confirms and can retry a storage failure', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final manager = _ClearDownloads(await SharedPreferences.getInstance(), [
+      const HgDownloadTask(
+        videoId: 17,
+        title: '合成下载甲',
+        cover: '',
+        state: '已暂停',
+        totalEpisodes: 6,
+      ),
+      const HgDownloadTask(
+        videoId: 18,
+        title: '合成下载乙',
+        cover: '',
+        state: '已暂停',
+        totalEpisodes: 3,
+      ),
+    ]);
+    addTearDown(manager.dispose);
+    await tester.pumpWidget(_host(manager, manager.api));
+    await tester.pumpAndSettle();
+
+    final clear = find.widgetWithText(TextButton, '清空');
+    final processing = find.widgetWithText(TextButton, '处理中…');
+    final confirm = find.byKey(const ValueKey('hg-confirm-sheet-action'));
+    final cancel = find.byKey(const ValueKey('hg-confirm-sheet-cancel'));
+    final first = find.text('合成下载甲');
+    final second = find.text('合成下载乙');
+    Future<void> openConfirmation() async {
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(find.text('清除全部缓存？'), findsOneWidget);
+    }
+
+    await openConfirmation();
+    expect(manager.attempts, isEmpty);
+    await tester.tap(cancel);
+    await tester.pumpAndSettle();
+    expect(manager.attempts, isEmpty);
+    expect(first, findsOneWidget);
+    expect(second, findsOneWidget);
+
+    try {
+      await openConfirmation();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(manager.attempts, hasLength(1));
+      expect(tester.widget<TextButton>(processing).onPressed, isNull);
+      await tester.tapAt(tester.getCenter(processing));
+      await tester.pump();
+      expect(manager.attempts, hasLength(1));
+      expect(confirm, findsNothing);
+
+      manager.attempts.single.completeError(
+        FileSystemException(
+          '合成离线目录暂不可用',
+          'synthetic/${manager.tasks.first.videoId}',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('清空下载失败，请重试'), findsOneWidget);
+      expect(first, findsOneWidget);
+      expect(second, findsOneWidget);
+      expect(tester.widget<TextButton>(clear).onPressed, isNotNull);
+
+      await openConfirmation();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(manager.attempts, hasLength(2));
+      manager.attempts.last.complete();
+      await tester.pumpAndSettle();
+      expect(first, findsNothing);
+      expect(second, findsNothing);
+      expect(find.text('没有进行中的下载'), findsOneWidget);
+      expect(clear, findsNothing);
+      expect(processing, findsNothing);
+      expect(tester.takeException(), isNull);
+    } finally {
+      for (final pending in manager.attempts.where((p) => !p.isCompleted)) {
+        pending.complete();
+      }
+      await tester.pumpAndSettle();
     }
   });
 

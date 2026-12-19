@@ -26,6 +26,7 @@ class DownloadsPage extends StatefulWidget {
 class _DownloadsPageState extends State<DownloadsPage> {
   Future<void>? _initialRestore;
   bool _checkingUpdates = false;
+  bool _clearingDownloads = false;
 
   @override
   void initState() {
@@ -55,6 +56,27 @@ class _DownloadsPageState extends State<DownloadsPage> {
       if (mounted) showHgSnack(context, '检查追更暂不可用，请重试');
     } finally {
       if (mounted) setState(() => _checkingUpdates = false);
+    }
+  }
+
+  Future<void> _clearDownloads(HgDownloadManager manager) async {
+    if (_clearingDownloads) return;
+    setState(() => _clearingDownloads = true);
+    try {
+      final confirmed = await showHgConfirmSheet(
+        context,
+        title: '清除全部缓存？',
+        message: '会删除已下载的所有短剧文件和本地封面，不影响账号和历史。',
+        confirmLabel: '清除全部',
+        destructive: true,
+        icon: Icons.delete_outline_rounded,
+      );
+      if (!confirmed || !mounted) return;
+      await manager.clear();
+    } catch (_) {
+      if (mounted) showHgSnack(context, '清空下载失败，请重试');
+    } finally {
+      if (mounted) setState(() => _clearingDownloads = false);
     }
   }
 
@@ -130,18 +152,10 @@ class _DownloadsPageState extends State<DownloadsPage> {
               ),
             if (tasks.isNotEmpty)
               TextButton(
-                onPressed: () async {
-                  final ok = await showHgConfirmSheet(
-                    context,
-                    title: '清除全部缓存？',
-                    message: '会删除已下载的所有短剧文件和本地封面，不影响账号和历史。',
-                    confirmLabel: '清除全部',
-                    destructive: true,
-                    icon: Icons.delete_outline_rounded,
-                  );
-                  if (ok) await manager.clear();
-                },
-                child: const Text('清空'),
+                onPressed: _clearingDownloads
+                    ? null
+                    : () => _clearDownloads(manager),
+                child: Text(_clearingDownloads ? '处理中…' : '清空'),
               ),
           ],
           bottom: const TabBar(
