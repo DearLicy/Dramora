@@ -114,6 +114,8 @@ class _HomePageState extends State<HomePage> {
   HgHomeData _home = const HgHomeData();
   bool _loading = true;
   Future<void>? _activeLoad;
+  Future<void>? _activeRefresh;
+  int _bannerRevision = 0;
   int _unreadMessages = 0;
   bool _lastLoggedIn = false;
   Object? _error;
@@ -132,6 +134,36 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _load() =>
       _activeLoad ??= _loadSections().whenComplete(() => _activeLoad = null);
+
+  Future<void> _refresh() => _activeRefresh ??= _refreshCore().whenComplete(
+    () => _activeRefresh = null,
+  );
+
+  Future<void> _refreshCore() async {
+    final api = context.read<HgApi>();
+    // Pull-to-refresh is independent of optional startup sections. Only the
+    // two visible core feeds bypass the read cache; overlapping pulls share it.
+    final overviewRequest = _readSection(api.refreshHome);
+    final newestRequest = _readSection(
+      () => api.refreshFeed(size: 12, sort: 'new'),
+    );
+    final overview = await overviewRequest;
+    final newest = await newestRequest;
+    if (!mounted || (overview == null && newest == null)) return;
+
+    setState(() {
+      if (overview != null) _home = overview;
+      if (newest != null) {
+        _latest = newest.items.isNotEmpty
+            ? newest.items
+            : overview?.latest ?? const [];
+      } else if (_latest.isEmpty && overview != null) {
+        _latest = overview.latest;
+      }
+    });
+    if (overview != null) unawaited(_enrichBanners(api));
+    unawaited(_warmContent(api));
+  }
 
   Future<T?> _readSection<T>(Future<T> Function() load) async {
     try {
@@ -221,6 +253,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _enrichBanners(HgApi api) async {
+    final revision = ++_bannerRevision;
     if (_home.banners.isEmpty) return;
     final enriched = List<HgHomeBanner>.from(_home.banners);
     final titleById = <int, String>{};
@@ -269,7 +302,7 @@ class _HomePageState extends State<HomePage> {
             }
           }(),
       ]);
-      if (!mounted) return;
+      if (!mounted || revision != _bannerRevision) return;
       setState(() => _home = _home.copyWith(banners: enriched));
     }
   }
@@ -432,7 +465,7 @@ class _HomePageState extends State<HomePage> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1200),
               child: HgRefreshIndicator(
-                onRefresh: _load,
+                onRefresh: _refresh,
                 child: CustomScrollView(
                   physics: const BouncingScrollPhysics(
                     parent: AlwaysScrollableScrollPhysics(),

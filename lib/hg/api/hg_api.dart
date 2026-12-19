@@ -499,12 +499,26 @@ class HgApi {
     int page = 1,
     int size = 20,
     String sort = '',
+  }) => _feed(page: page, size: size, sort: sort);
+
+  Future<HgPage<HgVideoCard>> refreshFeed({
+    int page = 1,
+    int size = 20,
+    String sort = '',
+  }) => _feed(page: page, size: size, sort: sort, refresh: true);
+
+  Future<HgPage<HgVideoCard>> _feed({
+    required int page,
+    required int size,
+    required String sort,
+    bool refresh = false,
   }) async {
     final sortQuery = sort.isEmpty
         ? ''
         : '&sort=${Uri.encodeQueryComponent(sort)}';
     final key = 'feed:$page:$size:$sort';
-    final data = await _cachedData(
+    final read = refresh ? _refreshData : _cachedData;
+    final data = await read(
       key,
       const Duration(hours: 12),
       () => _request('GET', '/api/videos?page=$page&size=$size$sortQuery'),
@@ -512,8 +526,13 @@ class HgApi {
     return HgPage.fromJson(data, HgVideoCard.fromJson);
   }
 
-  Future<HgHomeData> home() async {
-    final data = await _cachedData(
+  Future<HgHomeData> home() => _home();
+
+  Future<HgHomeData> refreshHome() => _home(refresh: true);
+
+  Future<HgHomeData> _home({bool refresh = false}) async {
+    final read = refresh ? _refreshData : _cachedData;
+    final data = await read(
       'home:overview',
       const Duration(minutes: 30),
       () => _request('GET', '/api/home'),

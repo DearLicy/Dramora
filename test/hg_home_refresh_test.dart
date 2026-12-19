@@ -1,0 +1,177 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:guomu/hg/api/hg_api.dart';
+import 'package:guomu/hg/auth/app_controllers.dart';
+import 'package:guomu/hg/pages/home_page.dart';
+import 'package:guomu/hg/theme/hg_theme.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _HomeResponses {
+  final requests = <String>[];
+  final unexpected = <String>[];
+  String featuredTitle = '合成旧推荐';
+  String latestTitle = '合成旧上新';
+  bool failLatest = false;
+
+  int times(String path) => requests.where((value) => value == path).length;
+
+  HgApi createApi() {
+    final dio = Dio()
+      ..interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            final uri = options.uri;
+            final path = uri.path;
+            requests.add(path);
+            int code = 200;
+            Map<String, dynamic> data;
+            if (uri.host != 'example.test' || options.method != 'GET') {
+              unexpected.add(uri.toString());
+              code = 404;
+              data = {};
+            } else if (path == '/api/home') {
+              data = {
+                'featured': [
+                  {'id': 101, 'title': featuredTitle, 'cover': ''},
+                ],
+              };
+            } else if (path == '/api/videos' &&
+                uri.queryParameters['sort'] == 'new') {
+              if (failLatest) code = 503;
+              data = {
+                'items': [
+                  {'id': 202, 'title': latestTitle, 'cover': ''},
+                ],
+                'total': 1,
+              };
+            } else if (path == '/api/ranks/hot' ||
+                path == '/api/topics' ||
+                path == '/api/site/categories/video') {
+              data = {'items': <Object>[]};
+            } else if (path == '/api/videos/101' || path == '/api/videos/202') {
+              data = {
+                'id': int.parse(uri.pathSegments.last),
+                'title': '合成预加载详情',
+                'cover': '',
+              };
+            } else {
+              unexpected.add(uri.toString());
+              code = 404;
+              data = {};
+            }
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: code,
+                data: {'status': 1, 'data': data},
+              ),
+            );
+          },
+        ),
+      );
+    addTearDown(() => dio.close(force: true));
+    return HgApi(baseUrl: 'https://example.test', dio: dio);
+  }
+}
+
+Future<void> _mount(WidgetTester tester, _HomeResponses responses) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  final api = responses.createApi();
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: [
+        Provider<HgApi>.value(value: api),
+        ChangeNotifierProvider(create: (_) => AuthController(api, prefs)),
+      ],
+      child: MaterialApp(
+        theme: buildHgTheme(Brightness.light),
+        home: const Scaffold(body: HomePage()),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.pump(const Duration(milliseconds: 750));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _pull(WidgetTester tester) async {
+  final page = find.byType(HomePage);
+  final scroll = find.descendant(
+    of: page,
+    matching: find.byType(CustomScrollView),
+  );
+  await tester.dragFrom(
+    tester.getTopLeft(scroll) + const Offset(190, 100),
+    const Offset(0, 460),
+  );
+  await tester.pumpAndSettle();
+  await tester.pump(const Duration(milliseconds: 750));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('explicit home pull refresh requests both cached core feeds', (
+    tester,
+  ) async {
+    final fixture = _HomeResponses();
+    await _mount(tester, fixture);
+    expect(find.text('合成旧推荐'), findsWidgets);
+    expect(find.text('合成旧上新'), findsWidgets);
+    expect(fixture.times('/api/home'), 1);
+    expect(fixture.times('/api/videos'), 1);
+
+    fixture.featuredTitle = '合成刷新推荐';
+    fixture.latestTitle = '合成刷新上新';
+    await _pull(tester);
+    expect(fixture.times('/api/home'), 2, reason: '下拉应重新请求已缓存的首页概览');
+    expect(fixture.times('/api/videos'), 2, reason: '下拉应重新请求已缓存的最近上新');
+    expect(find.text('合成旧推荐'), findsNothing);
+    expect(find.text('合成旧上新'), findsNothing);
+    expect(find.text('合成刷新推荐'), findsWidgets);
+    expect(find.text('合成刷新上新'), findsWidgets);
+    expect(fixture.times('/api/ranks/hot'), 1);
+    expect(fixture.times('/api/topics'), 1);
+    expect(fixture.times('/api/site/categories/video'), 1);
+    expect(fixture.unexpected, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('partially failed home refresh keeps the last good newest cards', (
+    tester,
+  ) async {
+    final fixture = _HomeResponses();
+    await _mount(tester, fixture);
+    expect(find.text('合成旧上新'), findsWidgets);
+    fixture.featuredTitle = '合成刷新推荐';
+    fixture.latestTitle = '合成恢复上新';
+    fixture.failLatest = true;
+    await _pull(tester);
+
+    expect(fixture.times('/api/home'), 2);
+    expect(fixture.times('/api/videos'), 2);
+    expect(find.text('合成刷新推荐'), findsWidgets);
+    expect(find.text('合成旧上新'), findsWidgets);
+    expect(find.text('合成恢复上新'), findsNothing);
+    expect(find.text('搜索短剧、演员或题材').hitTestable(), findsOneWidget);
+    expect(find.text('题材标签').hitTestable(), findsOneWidget);
+
+    fixture.failLatest = false;
+    await _pull(tester);
+    expect(fixture.times('/api/home'), 3);
+    expect(fixture.times('/api/videos'), 3);
+    expect(find.text('合成旧上新'), findsNothing);
+    expect(find.text('合成恢复上新'), findsWidgets);
+    expect(fixture.times('/api/ranks/hot'), 1);
+    expect(fixture.times('/api/topics'), 1);
+    expect(fixture.times('/api/site/categories/video'), 1);
+    expect(fixture.unexpected, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+}
