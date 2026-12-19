@@ -229,7 +229,19 @@ class _DownloadTaskList extends StatelessWidget {
         return _SwipeDeleteTile(
           key: ValueKey('hg-download-swipe-${task.videoId}'),
           deleteKey: ValueKey('hg-download-delete-${task.videoId}'),
-          onDelete: () => manager.remove(task.videoId),
+          onDelete: () async {
+            final confirmed = await showHgConfirmSheet(
+              context,
+              title: '删除这部短剧的下载？',
+              message: '会删除「${task.title}」的本地离线文件，不影响观看记录。',
+              confirmLabel: '删除下载',
+              destructive: true,
+              icon: Icons.delete_outline_rounded,
+            );
+            if (confirmed && context.mounted) {
+              await manager.remove(task.videoId);
+            }
+          },
           child: _DownloadTile(
             task: task,
             manager: manager,

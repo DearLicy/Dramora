@@ -69,7 +69,7 @@ class _PreviewDownloads extends HgDownloadManager {
   final _FakeApi api;
   final List<HgDownloadTask> _previewTasks;
   int resumeCalls = 0;
-  int removeCalls = 0;
+  final removedIds = <int>[];
 
   @override
   List<HgDownloadTask> get tasks => _previewTasks;
@@ -92,7 +92,7 @@ class _PreviewDownloads extends HgDownloadManager {
 
   @override
   Future<void> remove(int videoId) async {
-    removeCalls++;
+    removedIds.add(videoId);
   }
 }
 
@@ -424,7 +424,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('downloaded tab shows completed tasks and swipe reveals delete', (
+  testWidgets('downloaded tab asks before deleting a single download', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -460,51 +460,76 @@ void main() {
     expect(find.text('已下载短剧'), findsOneWidget);
 
     final semantics = tester.ensureSemantics();
-    await tester.pump();
-    final deleteAction = find.bySemanticsLabel('删除');
-    expect(deleteAction, findsNothing);
-    final swipe = find.byKey(const ValueKey('hg-download-swipe-20001'));
-    await tester.drag(swipe, const Offset(-100, 0));
-    await tester.pumpAndSettle();
-    expect(deleteAction, findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('hg-download-delete-20001')));
-    await tester.pump();
-    expect(manager.removeCalls, 1);
-    expect(deleteAction, findsNothing);
-    Future<void> runAccessibleAction(String label) async {
-      final action = find.byWidgetPredicate(
-        (w) =>
-            w is Semantics &&
-            (w.properties.customSemanticsActions?.keys.any(
-                  (action) => action.label == label,
-                ) ??
-                false),
+    try {
+      await tester.pump();
+      final deleteAction = find.bySemanticsLabel('删除');
+      final deleteButton = find.byKey(
+        const ValueKey('hg-download-delete-20001'),
       );
-      final node = tester.getSemantics(action);
-      final actionId = CustomSemanticsAction.getIdentifier(
-        CustomSemanticsAction(label: label),
-      );
-      expect(
-        node.getSemanticsData().customSemanticsActionIds,
-        contains(actionId),
-      );
-      node.owner!.performAction(
-        node.id,
-        SemanticsAction.customAction,
-        actionId,
-      );
+      final confirm = find.byKey(const ValueKey('hg-confirm-sheet-action'));
+      final cancel = find.byKey(const ValueKey('hg-confirm-sheet-cancel'));
+      expect(deleteAction, findsNothing);
+      final swipe = find.byKey(const ValueKey('hg-download-swipe-20001'));
+      await tester.drag(swipe, const Offset(-100, 0));
       await tester.pumpAndSettle();
-    }
+      expect(deleteAction, findsOneWidget);
+      await tester.tap(deleteButton);
+      await tester.pumpAndSettle();
+      expect(find.text('删除这部短剧的下载？'), findsOneWidget);
+      expect(find.textContaining('「已下载短剧」'), findsOneWidget);
+      expect(manager.removedIds, isEmpty);
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(confirm, findsNothing);
+      expect(manager.removedIds, isEmpty);
+      expect(find.text('已下载短剧'), findsOneWidget);
+      expect(deleteAction, findsNothing);
 
-    await runAccessibleAction('显示删除按钮');
-    expect(deleteAction, findsOneWidget);
-    await runAccessibleAction('关闭删除按钮');
-    expect(deleteAction, findsNothing);
-    expect(
-      manager.removeCalls,
-      1,
-      reason: 'Revealing or hiding is not deleting',
-    );
-    semantics.dispose();
+      Future<void> runAccessibleAction(String label) async {
+        final action = find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              (w.properties.customSemanticsActions?.keys.any(
+                    (action) => action.label == label,
+                  ) ??
+                  false),
+        );
+        final node = tester.getSemantics(action);
+        final actionId = CustomSemanticsAction.getIdentifier(
+          CustomSemanticsAction(label: label),
+        );
+        expect(
+          node.getSemanticsData().customSemanticsActionIds,
+          contains(actionId),
+        );
+        node.owner!.performAction(
+          node.id,
+          SemanticsAction.customAction,
+          actionId,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await runAccessibleAction('显示删除按钮');
+      expect(deleteAction, findsOneWidget);
+      await runAccessibleAction('关闭删除按钮');
+      expect(deleteAction, findsNothing);
+      expect(
+        manager.removedIds,
+        isEmpty,
+        reason: 'Revealing or hiding is not deleting',
+      );
+      await runAccessibleAction('显示删除按钮');
+      await tester.tap(deleteButton);
+      await tester.pumpAndSettle();
+      expect(manager.removedIds, isEmpty);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(manager.removedIds, [20001]);
+      expect(deleteAction, findsNothing);
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
   });
 }
