@@ -875,8 +875,13 @@ class HgApi {
     return HgTopicDetail.fromJson(data);
   }
 
-  Future<HgVideoDetail> video(int id) async {
-    final data = await _cachedData(
+  Future<HgVideoDetail> video(int id) => _video(id);
+
+  Future<HgVideoDetail> refreshVideo(int id) => _video(id, refresh: true);
+
+  Future<HgVideoDetail> _video(int id, {bool refresh = false}) async {
+    final read = refresh ? _refreshData : _cachedData;
+    final data = await read(
       'video:$id',
       const Duration(hours: 24),
       () => _request('GET', '/api/videos/$id'),

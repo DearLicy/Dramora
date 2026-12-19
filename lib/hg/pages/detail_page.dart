@@ -53,7 +53,7 @@ class DramaDetailPage extends StatefulWidget {
 class _DramaDetailPageState extends State<DramaDetailPage> {
   HgVideoDetail? _detail;
   HgVideoDetail? _cachedDetail;
-  bool _loading = true;
+  bool _loading = false;
   bool _historyReady = false;
   bool _descriptionExpanded = false;
   HgPlaylistItem? _history;
@@ -71,7 +71,8 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool refresh = false}) async {
+    if (_loading) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -80,13 +81,18 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
     // The saved position is independent of the network metadata.
     final history = _loadLocalHistory();
     try {
-      final detail = await context.read<HgApi>().video(widget.videoId);
+      final api = context.read<HgApi>();
+      final detail = await (refresh
+          ? api.refreshVideo(widget.videoId)
+          : api.video(widget.videoId));
       if (mounted) {
         setState(() => _detail = detail);
       }
     } catch (error) {
       if (mounted) {
-        if (_cachedDetail != null) {
+        if (refresh && _detail != null) {
+          setState(() => _error = error);
+        } else if (_cachedDetail != null) {
           setState(() {
             _detail = _cachedDetail;
             _error = null;
@@ -225,7 +231,7 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
                 title: '刷新详情',
                 onTap: () {
                   Navigator.pop(sheetContext);
-                  unawaited(_load());
+                  unawaited(_load(refresh: true));
                 },
               ),
               _DetailAction(
@@ -341,10 +347,7 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
     final firstEpisode = episodes.isEmpty ? 1 : episodes.first.number;
     final favorite = context.watch<AuthController>().isFavorite(widget.videoId);
     final showRetry = !_loading && detail == null && _error != null;
-    final canPlay =
-        _historyReady &&
-        detail != null &&
-        (!_loading || identical(detail, _cachedDetail));
+    final canPlay = _historyReady && detail != null;
 
     return Scaffold(
       bottomNavigationBar: SafeArea(
@@ -444,7 +447,7 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
         ),
       ),
       body: HgRefreshIndicator(
-        onRefresh: _load,
+        onRefresh: () => _load(refresh: true),
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
@@ -609,6 +612,14 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
                 child: HgErrorState(error: _error!, onRetry: _load),
               )
             else if (detail != null) ...[
+              if (_error != null)
+                SliverToBoxAdapter(
+                  child: TextButton.icon(
+                    onPressed: () => _load(refresh: true),
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('刷新详情失败，重试'),
+                  ),
+                ),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 19, 20, 0),

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
@@ -210,6 +211,117 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('分享短剧'), findsOneWidget);
     expect(find.text('刷新详情'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('manual drama refresh keeps playback and fetches new episodes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    HgLocalHistory.resetQueueForTesting();
+
+    const path = '/api/videos/19';
+    final requests = <(String, String, String)>[];
+    const request = ('GET', 'example.test', path);
+    final failure = Completer<void>();
+    var reject = false;
+    var episodes = 1;
+    final dio = Dio()
+      ..interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) async {
+            final read = (options.method, options.uri.host, options.uri.path);
+            requests.add(read);
+            final unavailable = reject;
+            if (unavailable) await failure.future;
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: read != request
+                    ? 404
+                    : unavailable
+                    ? 503
+                    : 200,
+                data: {
+                  'status': 1,
+                  'data': {
+                    'id': 19,
+                    'title': '合成连载短剧',
+                    'cover': '',
+                    'total_episodes': episodes,
+                    'episodes': [
+                      for (var n = 1; n <= episodes; n++) {'ep_num': n},
+                    ],
+                  },
+                },
+              ),
+            );
+          },
+        ),
+      );
+    addTearDown(() => dio.close(force: true));
+    final api = HgApi(baseUrl: 'https://example.test', dio: dio);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<HgApi>.value(value: api),
+          ChangeNotifierProvider(create: (_) => AuthController(api, prefs)),
+          ChangeNotifierProvider<HgDownloadManager>(
+            create: (_) => HgDownloadManager(api, prefs),
+          ),
+        ],
+        child: MaterialApp(
+          theme: buildHgTheme(Brightness.light),
+          home: const DramaDetailPage(videoId: 19),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(requests, [request]);
+    expect(find.text('共 1 集'), findsOneWidget);
+
+    reject = true;
+    final play = find.byKey(const ValueKey('hg-detail-play'));
+    await tester.tap(find.bySemanticsLabel('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('刷新详情'));
+    await tester.pumpAndSettle();
+    final playableWhileLoading =
+        tester.widget<FilledButton>(play).onPressed != null;
+    failure.complete();
+    await tester.pumpAndSettle();
+
+    expect(requests, List.filled(2, request));
+    expect(playableWhileLoading, isTrue);
+    expect(tester.widget<FilledButton>(play).onPressed, isNotNull);
+    expect(find.text('共 1 集'), findsOneWidget);
+    expect((await api.video(19)).episodes.single.number, 1);
+    expect(requests, List.filled(2, request));
+
+    reject = false;
+    episodes = 2;
+    final retry = find.text('刷新详情失败，重试');
+    await tester.tap(retry.hitTestable());
+    await tester.pumpAndSettle();
+    expect(requests, List.filled(3, request));
+    expect(retry, findsNothing);
+    expect(find.text('共 2 集'), findsOneWidget);
+
+    episodes = 3;
+    final scroll = find.byType(CustomScrollView);
+    await tester.dragFrom(
+      tester.getTopLeft(scroll) + const Offset(190, 100),
+      const Offset(0, 460),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('共 3 集'), findsOneWidget);
+    expect((await api.video(19)).episodes.last.number, 3);
+    expect(requests, List.filled(4, request));
     expect(tester.takeException(), isNull);
   });
 
