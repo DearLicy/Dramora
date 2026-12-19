@@ -113,6 +113,8 @@ class _HomePageState extends State<HomePage> {
   List<HgVideoCategory> _categories = _fallbackCategories;
   HgHomeData _home = const HgHomeData();
   bool _loading = true;
+  bool _coldCoreUnavailable = false;
+  bool _retryingCore = false;
   Future<void>? _activeLoad;
   Future<void>? _activeRefresh;
   int _bannerRevision = 0;
@@ -141,6 +143,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _refreshCore() async {
     final api = context.read<HgApi>();
+    if (_coldCoreUnavailable) setState(() => _retryingCore = true);
     // Pull-to-refresh is independent of optional startup sections. Only the
     // two visible core feeds bypass the read cache; overlapping pulls share it.
     final overviewRequest = _readSection(api.refreshHome);
@@ -149,9 +152,16 @@ class _HomePageState extends State<HomePage> {
     );
     final overview = await overviewRequest;
     final newest = await newestRequest;
-    if (!mounted || (overview == null && newest == null)) return;
+    if (!mounted ||
+        (overview == null && newest == null && !_coldCoreUnavailable)) {
+      return;
+    }
 
     setState(() {
+      if (_coldCoreUnavailable) {
+        _coldCoreUnavailable = overview == null && newest == null;
+        _retryingCore = false;
+      }
       if (overview != null) _home = overview;
       if (newest != null) {
         _latest = newest.items.isNotEmpty
@@ -161,6 +171,7 @@ class _HomePageState extends State<HomePage> {
         _latest = overview.latest;
       }
     });
+    if (overview == null && newest == null) return;
     if (overview != null) unawaited(_enrichBanners(api));
     unawaited(_warmContent(api));
   }
@@ -177,6 +188,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _loadSections() async {
     setState(() {
       _loading = true;
+      _coldCoreUnavailable = false;
       _error = null;
     });
     try {
@@ -202,6 +214,9 @@ class _HomePageState extends State<HomePage> {
       final newest = await newestRequest;
       if (!mounted) return;
       setState(() {
+        _loading = false;
+        _coldCoreUnavailable =
+            home == null && newest == null && _home.isEmpty && _latest.isEmpty;
         if (home != null) _home = home;
         if (newest != null && newest.items.isNotEmpty) {
           _latest = newest.items;
@@ -228,7 +243,7 @@ class _HomePageState extends State<HomePage> {
     } catch (error) {
       if (mounted) setState(() => _error = error);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && _loading) setState(() => _loading = false);
     }
   }
 
@@ -492,6 +507,13 @@ class _HomePageState extends State<HomePage> {
                         onTags: _openTags,
                       ),
                     ),
+                    if (_coldCoreUnavailable)
+                      SliverToBoxAdapter(
+                        child: _HomeCoreRetry(
+                          pending: _retryingCore,
+                          onRetry: _refresh,
+                        ),
+                      ),
                     if (featured.isNotEmpty) ...[
                       SliverToBoxAdapter(
                         child: _SectionHeader(
@@ -626,6 +648,52 @@ class _HomePageState extends State<HomePage> {
           ),
         );
       },
+    );
+  }
+}
+
+class _HomeCoreRetry extends StatelessWidget {
+  const _HomeCoreRetry({required this.pending, required this.onRetry});
+
+  final bool pending;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: context.hgSurfaceMuted,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  pending ? '正在重试首页…' : '推荐和上新暂时无法加载',
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '仍可继续搜索或使用快捷入口。',
+                style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.tonal(
+                onPressed: pending ? null : onRetry,
+                child: const Text('重试加载首页'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

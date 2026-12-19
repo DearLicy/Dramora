@@ -13,7 +13,10 @@ class _HomeResponses {
   final unexpected = <String>[];
   String featuredTitle = '合成旧推荐';
   String latestTitle = '合成旧上新';
+  bool failOverview = false;
   bool failLatest = false;
+  bool emptyOverview = false;
+  bool emptyLatest = false;
 
   int times(String path) => requests.where((value) => value == path).length;
 
@@ -32,9 +35,11 @@ class _HomeResponses {
               code = 404;
               data = {};
             } else if (path == '/api/home') {
+              if (failOverview) code = 503;
               data = {
                 'featured': [
-                  {'id': 101, 'title': featuredTitle, 'cover': ''},
+                  if (!emptyOverview)
+                    {'id': 101, 'title': featuredTitle, 'cover': ''},
                 ],
               };
             } else if (path == '/api/videos' &&
@@ -42,9 +47,10 @@ class _HomeResponses {
               if (failLatest) code = 503;
               data = {
                 'items': [
-                  {'id': 202, 'title': latestTitle, 'cover': ''},
+                  if (!emptyLatest)
+                    {'id': 202, 'title': latestTitle, 'cover': ''},
                 ],
-                'total': 1,
+                'total': emptyLatest ? 0 : 1,
               };
             } else if (path == '/api/ranks/hot' ||
                 path == '/api/topics' ||
@@ -117,6 +123,92 @@ Future<void> _pull(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('cold home with two failed feeds offers in-place core retry', (
+    tester,
+  ) async {
+    final fixture = _HomeResponses()
+      ..failOverview = true
+      ..failLatest = true;
+    await _mount(tester, fixture);
+    expect(fixture.times('/api/home'), 1);
+    expect(fixture.times('/api/videos'), 1);
+    expect(find.text('搜索短剧、演员或题材').hitTestable(), findsOneWidget);
+    expect(find.text('题材标签').hitTestable(), findsOneWidget);
+    expect(find.text('合成旧推荐'), findsNothing);
+    expect(find.text('合成旧上新'), findsNothing);
+    final retry = find.text('重试加载首页').hitTestable();
+    expect(retry, findsOneWidget, reason: '冷启动两项核心请求都失败应有就地重试');
+
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(retry, findsOneWidget);
+    expect(fixture.times('/api/home'), 2);
+    expect(fixture.times('/api/videos'), 2);
+    expect(find.text('搜索短剧、演员或题材').hitTestable(), findsOneWidget);
+
+    fixture.failOverview = false;
+    fixture.failLatest = false;
+    fixture.featuredTitle = '合成恢复后的推荐';
+    fixture.latestTitle = '合成恢复后的上新';
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 750));
+    await tester.pumpAndSettle();
+    expect(retry, findsNothing);
+    expect(fixture.times('/api/home'), 3);
+    expect(fixture.times('/api/videos'), 3);
+    expect(find.text('合成恢复后的推荐'), findsWidgets);
+    expect(find.text('合成恢复后的上新'), findsWidgets);
+    expect(find.text('题材标签').hitTestable(), findsOneWidget);
+    expect(fixture.times('/api/ranks/hot'), 1);
+    expect(fixture.times('/api/topics'), 1);
+    expect(fixture.times('/api/site/categories/video'), 1);
+    expect(fixture.unexpected, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (failOverview, failLatest) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
+    testWidgets(
+      'available empty home is not a total failure ($failOverview, $failLatest)',
+      (tester) async {
+        final fixture = _HomeResponses()
+          ..emptyOverview = true
+          ..emptyLatest = true
+          ..failOverview = failOverview
+          ..failLatest = failLatest;
+        await _mount(tester, fixture);
+        expect(fixture.times('/api/home'), 1);
+        expect(fixture.times('/api/videos'), 1);
+        expect(find.text('重试加载首页'), findsNothing);
+        expect(find.text('搜索短剧、演员或题材').hitTestable(), findsOneWidget);
+        expect(find.text('题材标签').hitTestable(), findsOneWidget);
+        expect(fixture.unexpected, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('a failed warm home refresh does not show the cold retry', (
+    tester,
+  ) async {
+    final fixture = _HomeResponses();
+    await _mount(tester, fixture);
+    fixture.failOverview = true;
+    fixture.failLatest = true;
+    await _pull(tester);
+    expect(fixture.times('/api/home'), 2);
+    expect(fixture.times('/api/videos'), 2);
+    expect(find.text('合成旧推荐'), findsWidgets);
+    expect(find.text('合成旧上新'), findsWidgets);
+    expect(find.text('重试加载首页'), findsNothing);
+    expect(fixture.unexpected, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('explicit home pull refresh requests both cached core feeds', (
     tester,
   ) async {
