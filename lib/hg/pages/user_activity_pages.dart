@@ -119,7 +119,7 @@ class _MyFollowsPageState extends State<MyFollowsPage> {
   }
 
   Future<void> _unfollow(HgAuthor author) async {
-    if (_loadingMore || _updating.contains(author.id)) return;
+    if (_loading || _loadingMore || _updating.contains(author.id)) return;
     setState(() => _updating.add(author.id));
     try {
       final updated = await runAuthenticated(context, () async {
@@ -144,14 +144,16 @@ class _MyFollowsPageState extends State<MyFollowsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final showRefreshRetry = _error != null && _items.isNotEmpty;
+    final extraItems = (_hasMore ? 1 : 0) + (showRefreshRetry ? 1 : 0);
     return Scaffold(
       backgroundColor: context.hgSurfaceLow,
       appBar: _ActivityAppBar(title: '我的关注'),
       body: HgRefreshIndicator(
         onRefresh: _load,
-        child: _loading
+        child: _loading && _items.isEmpty
             ? const HgLoading()
-            : _error != null
+            : _error != null && _items.isEmpty
             ? HgErrorState(error: _error!, onRetry: _load)
             : _items.isEmpty && !_hasMore
             ? const HgEmptyState(
@@ -164,13 +166,29 @@ class _MyFollowsPageState extends State<MyFollowsPage> {
                   parent: BouncingScrollPhysics(),
                 ),
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
-                itemCount: _items.length + (_hasMore ? 1 : 0),
+                itemCount: _items.length + extraItems,
                 separatorBuilder: (_, _) => const SizedBox(height: 9),
                 itemBuilder: (context, index) {
-                  if (index == _items.length) {
+                  if (showRefreshRetry && index == 0) {
+                    return Semantics(
+                      liveRegion: true,
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton.icon(
+                          onPressed: _load,
+                          icon: const Icon(Icons.refresh_rounded, size: 17),
+                          label: const Text('刷新关注失败，重试'),
+                        ),
+                      ),
+                    );
+                  }
+                  final itemIndex = showRefreshRetry ? index - 1 : index;
+                  if (itemIndex == _items.length) {
                     return Center(
                       child: TextButton(
-                        onPressed: _loadingMore || _updating.isNotEmpty
+                        onPressed: _loading ||
+                                _loadingMore ||
+                                _updating.isNotEmpty
                             ? null
                             : () => _load(more: true),
                         child: Text(
@@ -183,7 +201,7 @@ class _MyFollowsPageState extends State<MyFollowsPage> {
                       ),
                     );
                   }
-                  final author = _items[index];
+                  final author = _items[itemIndex];
                   final updating = _updating.contains(author.id);
                   return Material(
                     color: context.hgSurface,
@@ -231,7 +249,7 @@ class _MyFollowsPageState extends State<MyFollowsPage> {
                               ),
                             ),
                             OutlinedButton(
-                              onPressed: _loadingMore || updating
+                              onPressed: _loading || _loadingMore || updating
                                   ? null
                                   : () => _unfollow(author),
                               style: OutlinedButton.styleFrom(

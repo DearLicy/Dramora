@@ -23,11 +23,15 @@ class _FollowsApi extends HgApi {
 
   final requests = <(int, int)>[];
   final nextPage = Completer<HgPage<HgAuthor>>();
+  Completer<HgPage<HgAuthor>>? nextRefresh;
 
   @override
   Future<HgPage<HgAuthor>> myFollows({int page = 1, int size = 30}) async {
     requests.add((page, size));
     if (page == 1) {
+      final pending = nextRefresh;
+      nextRefresh = null;
+      if (pending != null) return pending.future;
       return requests.length == 1
           ? _page(1, List.generate(50, (i) => i + 1))
           : _page(1, [60, 61], pages: 1);
@@ -142,6 +146,53 @@ void main() {
     expect(find.text('合成创作者 50').hitTestable(), findsOneWidget);
     expect(find.text('合成创作者 51').hitTestable(), findsOneWidget);
     expect(loadMore, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('failed follows refresh keeps every loaded page and can retry', (
+    tester,
+  ) async {
+    final api = _FollowsApi();
+    final scroll = await _showFollows(tester, api);
+    scroll.jumpTo(scroll.maxScrollExtent);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加载更多关注'));
+    await tester.pump();
+    expect(api.requests, [(1, 50), (2, 50)]);
+    api.nextPage.complete(_page(2, [50, 51]));
+    await tester.pumpAndSettle();
+
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    final pending = Completer<HgPage<HgAuthor>>();
+    api.nextRefresh = pending;
+    final first = find.text('合成创作者 1');
+    await tester.drag(find.byType(ListView), const Offset(0, 360));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(api.requests, [(1, 50), (2, 50), (1, 50)]);
+    expect(first, findsOneWidget);
+
+    pending.completeError(
+      const HgApiException('模拟关注刷新失败', statusCode: 503),
+    );
+    await tester.pumpAndSettle();
+    final retry = find.text('刷新关注失败，重试');
+    expect(first.hitTestable(), findsOneWidget);
+    expect(retry.hitTestable(), findsOneWidget);
+    scroll.jumpTo(scroll.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('合成创作者 51').hitTestable(), findsOneWidget);
+
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(api.requests, [(1, 50), (2, 50), (1, 50), (1, 50)]);
+    expect(retry, findsNothing);
+    expect(first, findsNothing);
+    expect(find.text('合成创作者 60').hitTestable(), findsOneWidget);
+    expect(find.text('合成创作者 51'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
