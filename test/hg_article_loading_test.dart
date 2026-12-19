@@ -8,9 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/auth/app_controllers.dart';
 import 'package:guomu/hg/models/hg_models.dart';
+import 'package:guomu/hg/pages/login_sheet.dart';
 import 'package:guomu/hg/pages/posts_page.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
 import 'package:guomu/hg/widgets/hg_components.dart';
+import 'package:guomu/hg/widgets/hg_pressable.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -126,6 +128,48 @@ class _DelayedArticleCommentApi extends _ArticleApi {
   }
 }
 
+class _ArticleLikeApi extends _ArticleApi {
+  _ArticleLikeApi({this.liked = false, this.count = 7}) {
+    adjacent.complete(const HgPostAdjacent());
+    related.complete(_emptyPage);
+  }
+
+  final bool liked;
+  final int count;
+  final writes = <({int id, bool liked, Completer<void> reply})>[];
+
+  @override
+  Future<HgPostDetail> post(int id) async => HgPostDetail(
+    post: _post,
+    content: '<p>$_paragraph</p>',
+    likeCount: count,
+    isLiked: liked,
+  );
+
+  @override
+  Future<void> likePost(int id, bool on) {
+    final reply = Completer<void>();
+    writes.add((id: id, liked: on, reply: reply));
+    return reply.future;
+  }
+}
+
+Finder _likeAction(bool liked) => find.ancestor(
+  of: find.byIcon(
+    liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+  ),
+  matching: find.byType(HgInkWell),
+);
+
+void _expectLikes(bool liked, int count) {
+  final action = _likeAction(liked);
+  expect(action, findsOneWidget);
+  expect(
+    find.descendant(of: action, matching: find.text('$count')),
+    findsOneWidget,
+  );
+}
+
 Future<void> _openArticle(
   WidgetTester tester,
   _ArticleApi api, {
@@ -158,6 +202,84 @@ Future<void> _openArticle(
 }
 
 void main() {
+  testWidgets('dismissing a guest article like keeps the shown count', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final api = _ArticleLikeApi();
+    final auth = AuthController(api, await SharedPreferences.getInstance());
+    addTearDown(auth.dispose);
+    await _openArticle(tester, api, viaFeed: true, auth: auth);
+    _expectLikes(false, 7);
+
+    await tester.tap(_likeAction(false));
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginSheet), findsOneWidget);
+    await tester.tapAt(const Offset(30, 100));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(LoginSheet), findsNothing);
+    expect(find.text(_paragraph), findsOneWidget);
+    _expectLikes(false, 7);
+    expect(api.writes, isEmpty);
+    expect(tester.widget<HgInkWell>(_likeAction(false)).onTap, isNotNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final liked in [false, true]) {
+    final action = liked ? 'unlike' : 'like';
+    testWidgets('article $action safely rolls back and retries', (
+      tester,
+    ) async {
+      // A zero count from the server can coexist with the user's own like.
+      final count = liked ? 0 : 7;
+      final nextCount = liked ? 0 : 8;
+      SharedPreferences.setMockInitialValues({'guomu.hg.token': 'test-token'});
+      final api = _ArticleLikeApi(liked: liked, count: count);
+      final auth = AuthController(api, await SharedPreferences.getInstance());
+      addTearDown(auth.dispose);
+      await _openArticle(tester, api, viaFeed: true, auth: auth);
+      _expectLikes(liked, count);
+
+      try {
+        final expected = (_post.id, !liked);
+        await tester.tap(_likeAction(liked));
+        await tester.pumpAndSettle();
+        expect(api.writes.map((item) => (item.id, item.liked)), [expected]);
+        _expectLikes(!liked, nextCount);
+        expect(tester.widget<HgInkWell>(_likeAction(!liked)).onTap, isNull);
+        await tester.tapAt(tester.getCenter(_likeAction(!liked)));
+        await tester.pump();
+        expect(api.writes, hasLength(1));
+
+        api.writes.single.reply.completeError(
+          const HgApiException('合成文章点赞暂不可用'),
+        );
+        await tester.pumpAndSettle();
+        _expectLikes(liked, count);
+        expect(find.text('合成文章点赞暂不可用'), findsOneWidget);
+        expect(tester.widget<HgInkWell>(_likeAction(liked)).onTap, isNotNull);
+
+        await tester.tap(_likeAction(liked));
+        await tester.pump();
+        expect(api.writes.map((item) => (item.id, item.liked)), [
+          expected,
+          expected,
+        ]);
+        api.writes.last.reply.complete();
+        await tester.pumpAndSettle();
+        _expectLikes(!liked, nextCount);
+        expect(tester.widget<HgInkWell>(_likeAction(!liked)).onTap, isNotNull);
+        expect(tester.takeException(), isNull);
+      } finally {
+        for (final item in api.writes.where((item) => !item.reply.isCompleted)) {
+          item.reply.complete();
+        }
+        await tester.pumpAndSettle();
+      }
+    });
+  }
+
   testWidgets('sent article comment preserves the next draft and its focus', (
     tester,
   ) async {

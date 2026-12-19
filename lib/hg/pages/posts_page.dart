@@ -548,6 +548,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
   int _loadRevision = 0;
   Object? _error;
   bool _liked = false;
+  bool _liking = false;
   bool _collected = false;
   int _likeCount = 0;
   int _collectCount = 0;
@@ -661,37 +662,40 @@ class _PostDetailPageState extends State<PostDetailPage> {
   }
 
   Future<void> _toggleLike() async {
-    final next = !_liked;
-    var hapticSent = false;
+    if (_liking) return;
+    final previousLiked = _liked;
+    final previousCount = _likeCount;
+    final next = !previousLiked;
+    var applied = false;
+    var confirmed = false;
+    setState(() => _liking = true);
     try {
       final updated = await runAuthenticated(context, () async {
         if (!mounted) return false;
-        if (!hapticSent) {
+        if (!applied) {
+          applied = true;
           HapticFeedback.lightImpact();
-          hapticSent = true;
-        }
-        if (_liked != next) {
           setState(() {
             _liked = next;
-            _likeCount = math.max(0, _likeCount + (next ? 1 : -1));
+            _likeCount = math.max(0, previousCount + (next ? 1 : -1));
           });
         }
         await context.read<HgApi>().likePost(widget.postId, next);
         return true;
       });
-      if (updated != true && mounted) {
+      confirmed = updated == true;
+    } catch (error) {
+      if (mounted) showHgSnack(context, cleanError(error));
+    } finally {
+      if (mounted) {
         setState(() {
-          _liked = !next;
-          _likeCount = math.max(0, _likeCount + (next ? -1 : 1));
+          if (applied && !confirmed) {
+            _liked = previousLiked;
+            _likeCount = previousCount;
+          }
+          _liking = false;
         });
       }
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _liked = !next;
-        _likeCount = math.max(0, _likeCount + (next ? -1 : 1));
-      });
-      showHgSnack(context, cleanError(error));
     }
   }
 
@@ -800,7 +804,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
               likeCount: _likeCount,
               collectCount: _collectCount,
               commentCount: detail.commentCount,
-              onLike: _toggleLike,
+              onLike: _liking ? null : _toggleLike,
               onCollect: _toggleCollect,
               onComments: _openComments,
               onShare: _share,
@@ -1081,7 +1085,7 @@ class _PostActionBar extends StatelessWidget {
   final int likeCount;
   final int collectCount;
   final int commentCount;
-  final VoidCallback onLike;
+  final VoidCallback? onLike;
   final VoidCallback onCollect;
   final VoidCallback onComments;
   final VoidCallback onShare;
@@ -1164,7 +1168,7 @@ class _ActionIcon extends StatelessWidget {
   final IconData icon;
   final Color color;
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
