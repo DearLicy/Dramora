@@ -613,6 +613,37 @@ void main() {
     },
   );
 
+  testWidgets('resizing the root keeps the selected library and progress', (
+    tester,
+  ) async {
+    _favoriteViewport(tester);
+    final api = _FavoriteShellApi(collected: false);
+    await _mountHistoryShell(tester, apiOverride: api);
+    await _saveSampleProgress(2, 37);
+    await tester.tap(_collectionsProfile);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('历史'));
+    await tester.pumpAndSettle();
+
+    final progress = find.text('看到 2/6 集');
+    final bar = find.byType(HgAppBottomBar);
+    expect(progress, findsOneWidget);
+    expect(find.text('37%'), findsOneWidget);
+    final previousReads = api.reads;
+
+    for (final (windowWidth, shellWidth) in [(900.0, 560.0), (390.0, 390.0)]) {
+      tester.view.physicalSize = Size(windowWidth, 930);
+      await tester.pumpAndSettle();
+
+      expect(bar, findsOneWidget);
+      expect(tester.getSize(bar).width, shellWidth);
+      expect(progress, findsOneWidget);
+      expect(find.text('37%'), findsOneWidget);
+      expect(api.reads, previousReads);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('late collection writes and reads respect the visible choice', (
     tester,
   ) async {

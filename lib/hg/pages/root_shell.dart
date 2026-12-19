@@ -62,6 +62,8 @@ class _RootShellState extends State<RootShell>
 
   int _index = 0;
   final Set<int> _visited = {0};
+  // The narrow and wide layouts wrap the same live navigation shell.
+  final _appShellKey = GlobalKey<ScaffoldState>();
   bool _sourceSheetShown = false;
   AuthController? _auth;
   ModalRoute<dynamic>? _route;
@@ -407,6 +409,7 @@ class _RootShellState extends State<RootShell>
 
   Widget _appShell() {
     return Scaffold(
+      key: _appShellKey,
       body: _body(),
       bottomNavigationBar: HgAppBottomBar(
         index: _index,
