@@ -83,6 +83,7 @@ class _LoginSheetState extends State<LoginSheet> {
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false) || _loading) return;
+    final sheetRoute = ModalRoute.of(context);
     setState(() {
       _loading = true;
       _error = null;
@@ -94,7 +95,10 @@ class _LoginSheetState extends State<LoginSheet> {
       } else {
         await auth.login(_username.text, _password.text);
       }
-      if (mounted) Navigator.of(context).pop(true);
+      // A dismissed sheet can stay mounted during its exit animation.
+      if (mounted && sheetRoute?.isCurrent == true) {
+        Navigator.of(context).pop(true);
+      }
     } catch (error) {
       if (mounted) setState(() => _error = cleanError(error));
     } finally {
