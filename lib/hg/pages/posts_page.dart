@@ -1459,18 +1459,21 @@ class _PostCommentsSheetState extends State<_PostCommentsSheet> {
   }
 
   Future<void> _send() async {
-    final text = _input.text.trim();
+    final draft = _input.text;
+    final text = draft.trim();
     if (text.isEmpty || _sending) return;
+    setState(() => _sending = true);
     try {
       final sent = await runAuthenticated(context, () async {
         if (!mounted) return false;
-        setState(() => _sending = true);
         await context.read<HgApi>().sendPostComment(widget.postId, text);
         return true;
       });
       if (sent != true || !mounted) return;
-      _input.clear();
-      FocusScope.of(context).unfocus();
+      if (_input.text == draft) {
+        _input.clear();
+        FocusScope.of(context).unfocus();
+      }
       await _load();
     } catch (error) {
       if (mounted) showHgSnack(context, cleanError(error));

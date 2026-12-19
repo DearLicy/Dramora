@@ -1,15 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
+import 'package:guomu/hg/auth/app_controllers.dart';
 import 'package:guomu/hg/models/hg_models.dart';
 import 'package:guomu/hg/pages/posts_page.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
 import 'package:guomu/hg/widgets/hg_components.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _post = HgPost(id: 24, title: '合成社区文章', cover: '');
 const _previous = HgPost(id: 23, title: '上一篇合成文章', cover: '');
@@ -101,18 +104,44 @@ class _ArticleApi extends HgApi {
   }
 }
 
+class _DelayedArticleCommentApi extends _ArticleApi {
+  final sends = <({int postId, String text, Completer<void> reply})>[];
+  final commentsRead = <int>[];
+
+  @override
+  Future<HgCommentPage> postComments(
+    int id, {
+    int page = 1,
+    int size = 30,
+  }) async {
+    commentsRead.add(id);
+    return const HgCommentPage(items: [], pagination: HgPagination());
+  }
+
+  @override
+  Future<void> sendPostComment(int id, String text) {
+    final reply = Completer<void>();
+    sends.add((postId: id, text: text, reply: reply));
+    return reply.future;
+  }
+}
+
 Future<void> _openArticle(
   WidgetTester tester,
   _ArticleApi api, {
   bool viaFeed = false,
+  AuthController? auth,
 }) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
-    Provider<HgApi>.value(
-      value: api,
+    MultiProvider(
+      providers: [
+        Provider<HgApi>.value(value: api),
+        if (auth != null) ChangeNotifierProvider.value(value: auth),
+      ],
       child: MaterialApp(
         theme: buildHgTheme(Brightness.light),
         home: viaFeed ? const PostsPage() : const PostDetailPage(postId: 24),
@@ -129,6 +158,67 @@ Future<void> _openArticle(
 }
 
 void main() {
+  testWidgets('sent article comment preserves the next draft and its focus', (
+    tester,
+  ) async {
+    const user = HgUser(id: 33, username: 'reader', nickname: '合成评论读者');
+    SharedPreferences.setMockInitialValues({
+      'guomu.hg.token': 'test-token',
+      'guomu.hg.user': jsonEncode(user.toJson()),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final api = _DelayedArticleCommentApi()
+      ..adjacent.complete(const HgPostAdjacent())
+      ..related.complete(_emptyPage);
+    final auth = AuthController(api, prefs);
+    addTearDown(auth.dispose);
+    await _openArticle(tester, api, viaFeed: true, auth: auth);
+    await tester.tap(find.text('说点什么…').hitTestable());
+    await tester.pumpAndSettle();
+
+    final editor = find.byType(TextField);
+    final send = find.byIcon(Icons.arrow_upward_rounded).hitTestable();
+    try {
+      await tester.enterText(editor, ' 第一条文章评论 ');
+      await tester.tap(send);
+      await tester.pump();
+      expect(api.sends.map((item) => (item.postId, item.text)), [
+        (24, '第一条文章评论'),
+      ]);
+
+      await tester.enterText(editor, '下一条文章草稿');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pump();
+      expect(api.sends, hasLength(1));
+      await tester.showKeyboard(editor);
+
+      api.sends.single.reply.complete();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(editor).controller!.text, '下一条文章草稿');
+      final input = tester.widget<EditableText>(find.byType(EditableText));
+      expect(input.focusNode.hasFocus, isTrue);
+      expect(api.commentsRead, [24, 24]);
+
+      await tester.tap(send);
+      await tester.pump();
+      expect(api.sends.map((item) => (item.postId, item.text)), [
+        (24, '第一条文章评论'),
+        (24, '下一条文章草稿'),
+      ]);
+      api.sends.last.reply.complete();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(editor).controller!.text, isEmpty);
+      expect(api.commentsRead, [24, 24, 24]);
+      expect(tester.takeException(), isNull);
+    } finally {
+      final unfinished = api.sends.where((item) => !item.reply.isCompleted);
+      for (final item in unfinished) {
+        item.reply.complete();
+      }
+      await tester.pumpAndSettle();
+    }
+  });
+
   for (final hasPrevious in [true, false]) {
     testWidgets(
       hasPrevious
