@@ -70,23 +70,29 @@ class _HgPlaybackFeedbackState extends State<HgPlaybackFeedback> {
     }
     if (!widget.paused || widget.busy) return const SizedBox.shrink();
     return Center(
-      child: Semantics(
-        button: true,
-        label: '继续播放',
-        child: GestureDetector(
-          key: const ValueKey('hg-playback-play-button'),
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onPlay,
-          child: Container(
-            width: 96,
-            height: 96,
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(shape: BoxShape.circle),
-            child: const Icon(
-              Icons.play_arrow_rounded,
-              color: Colors.white,
-              size: 54,
-              shadows: [Shadow(color: Colors.black54, blurRadius: 14)],
+      child: MergeSemantics(
+        child: Semantics(
+          label: '继续播放',
+          child: Material(
+            type: MaterialType.transparency,
+            child: SizedBox.square(
+              dimension: 96,
+              child: IconButton(
+                key: const ValueKey('hg-playback-play-button'),
+                onPressed: widget.onPlay,
+                padding: EdgeInsets.zero,
+                iconSize: 54,
+                style: IconButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  overlayColor: Colors.white,
+                  shape: const CircleBorder(),
+                ),
+                icon: const Icon(
+                  Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  shadows: [Shadow(color: Colors.black54, blurRadius: 14)],
+                ),
+              ),
             ),
           ),
         ),

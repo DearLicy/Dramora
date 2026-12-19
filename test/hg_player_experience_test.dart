@@ -328,6 +328,37 @@ void main() {
     expect(platform.playing[1], isTrue);
   });
 
+  testWidgets('paused feed resumes with the keyboard play control', (
+    tester,
+  ) async {
+    await mount(tester, accessible: true);
+    await tapSurface(tester);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(platform.playing[1], isFalse);
+
+    final resume = find.byKey(const ValueKey('hg-playback-play-button'));
+    expect(resume.hitTestable(), findsOneWidget);
+    final icon = find.descendant(
+      of: resume,
+      matching: find.byIcon(Icons.play_arrow_rounded),
+    );
+    bool hasFocus() =>
+        Focus.maybeOf(tester.element(icon))?.hasPrimaryFocus == true;
+    for (var i = 0; i < 20 && !hasFocus(); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(hasFocus(), isTrue, reason: 'Tab must reach the resume control');
+
+    int playCount() => platform.starts.where((event) => event.id == 1).length;
+    final starts = playCount();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(platform.playing[1], isTrue);
+    expect(playCount(), starts + 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'playback recovery resumes the last position after a stream error',
     (tester) async {
