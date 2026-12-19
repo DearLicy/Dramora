@@ -69,6 +69,7 @@ class _PreviewDownloads extends HgDownloadManager {
   final _FakeApi api;
   final List<HgDownloadTask> _previewTasks;
   int resumeCalls = 0;
+  Completer<void>? pendingResume;
   final removedIds = <int>[];
 
   @override
@@ -88,6 +89,7 @@ class _PreviewDownloads extends HgDownloadManager {
   @override
   Future<void> resumeDownload(int videoId) async {
     resumeCalls++;
+    await pendingResume?.future;
   }
 
   @override
@@ -392,7 +394,7 @@ void main() {
     },
   );
 
-  testWidgets('paused download exposes an explicit resume action', (
+  testWidgets('paused download shows pending resume and can retry a failure', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -411,17 +413,45 @@ void main() {
       ),
     );
     addTearDown(manager.dispose);
+    final pending = Completer<void>();
+    manager.pendingResume = pending;
 
     await tester.pumpWidget(_host(manager, manager.api));
     await tester.pump();
 
-    expect(find.text('已暂停 · 可继续下载'), findsOneWidget);
-    final resume = find.byKey(const ValueKey('hg-download-resume-11734'));
-    expect(resume, findsOneWidget);
-    await tester.tap(resume);
-    await tester.pump();
-    expect(manager.resumeCalls, 1);
-    expect(tester.takeException(), isNull);
+    try {
+      expect(find.text('已暂停 · 可继续下载'), findsOneWidget);
+      final resume = find.byKey(const ValueKey('hg-download-resume-11734'));
+      expect(find.byTooltip('继续下载'), findsOneWidget);
+      await tester.tap(resume);
+      await tester.pump();
+      expect(manager.resumeCalls, 1);
+      expect(find.byTooltip('正在恢复下载'), findsOneWidget);
+      expect(find.byTooltip('继续下载'), findsNothing);
+
+      await tester.tap(resume);
+      await tester.pump();
+      expect(manager.resumeCalls, 1);
+      expect(find.byType(DownloadsPage), findsOneWidget);
+
+      pending.completeError(const HgApiException('模拟恢复下载失败'));
+      await tester.pumpAndSettle();
+      expect(find.text('模拟恢复下载失败'), findsOneWidget);
+      expect(find.byTooltip('正在恢复下载'), findsNothing);
+      expect(find.byTooltip('继续下载'), findsOneWidget);
+
+      manager.pendingResume = null;
+      await tester.tap(resume);
+      await tester.pumpAndSettle();
+      expect(manager.resumeCalls, 2);
+      expect(find.byTooltip('继续下载'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      if (!pending.isCompleted) {
+        pending.complete();
+        await tester.pumpAndSettle();
+      }
+    }
   });
 
   testWidgets('downloaded tab asks before deleting a single download', (

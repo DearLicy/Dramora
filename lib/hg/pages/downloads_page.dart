@@ -562,19 +562,9 @@ class _DownloadTile extends StatelessWidget {
                         ),
                         const Spacer(),
                         if (task.state == '已暂停' || task.state == '部分缓存')
-                          IconButton(
-                            key: ValueKey('hg-download-resume-${task.videoId}'),
-                            tooltip: '继续下载',
-                            onPressed: () async {
-                              try {
-                                await manager.resumeDownload(task.videoId);
-                              } catch (error) {
-                                if (context.mounted) {
-                                  showHgSnack(context, cleanError(error));
-                                }
-                              }
-                            },
-                            icon: const Icon(Icons.refresh_rounded, size: 20),
+                          _DownloadResumeButton(
+                            manager: manager,
+                            videoId: task.videoId,
                           ),
                       ],
                     ),
@@ -585,6 +575,49 @@ class _DownloadTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _DownloadResumeButton extends StatefulWidget {
+  const _DownloadResumeButton({required this.manager, required this.videoId});
+
+  final HgDownloadManager manager;
+  final int videoId;
+
+  @override
+  State<_DownloadResumeButton> createState() => _DownloadResumeButtonState();
+}
+
+class _DownloadResumeButtonState extends State<_DownloadResumeButton> {
+  bool _resuming = false;
+
+  Future<void> _resume() async {
+    if (_resuming) return;
+    setState(() => _resuming = true);
+    try {
+      await widget.manager.resumeDownload(widget.videoId);
+    } catch (error) {
+      if (mounted) showHgSnack(context, cleanError(error));
+    } finally {
+      if (mounted) setState(() => _resuming = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      key: ValueKey('hg-download-resume-${widget.videoId}'),
+      tooltip: _resuming ? '正在恢复下载' : '继续下载',
+      // Keep consuming taps while waiting so they don't open the parent card.
+      onPressed: _resume,
+      icon: _resuming
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.refresh_rounded, size: 20),
     );
   }
 }
