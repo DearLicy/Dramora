@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/auth/app_controllers.dart';
@@ -206,6 +207,68 @@ void main() {
     expect(fixture.times('/api/topics'), 1);
     expect(find.text('专题加载失败，重试'), findsNothing);
     expect(find.text('合成旧推荐'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('topic routes expose a named back action to accessibility', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
+    final fixture = _HomeResponses()..haveTopic = true;
+    await _mount(tester, fixture);
+
+    final home = find.byType(HomePage);
+    final scroll = find.descendant(
+      of: home,
+      matching: find.byType(CustomScrollView),
+    );
+    final scrollable = find.descendant(
+      of: scroll,
+      matching: find.byType(Scrollable),
+    ).first;
+    final position = tester.state<ScrollableState>(scrollable).position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+
+    final allTopics = find.text('全部专题').hitTestable();
+    expect(allTopics, findsOneWidget);
+    await tester.tap(allTopics);
+    await tester.pumpAndSettle();
+
+    Finder checkBack(Finder route) {
+      final back = find.descendant(
+        of: route,
+        matching: find.byTooltip('返回'),
+      ).hitTestable();
+      expect(back, findsOneWidget);
+      final data = tester.getSemantics(back).getSemanticsData();
+      expect(data.tooltip, '返回');
+      expect(data.hasAction(SemanticsAction.tap), isTrue);
+      return back;
+    }
+
+    final directory = find.byType(TopicsPage);
+    checkBack(directory);
+    final featured = find.text('合成恢复专题').hitTestable();
+    expect(featured, findsWidgets);
+    await tester.tap(featured.last);
+    await tester.pumpAndSettle();
+
+    final detail = find.byType(TopicDetailPage);
+    expect(detail, findsOneWidget);
+    await tester.tap(checkBack(detail));
+    await tester.pumpAndSettle();
+    expect(detail, findsNothing);
+    expect(directory, findsOneWidget);
+    expect(featured, findsWidgets);
+
+    await tester.tap(checkBack(directory));
+    await tester.pumpAndSettle();
+    expect(directory, findsNothing);
+    expect(home, findsOneWidget);
+    expect(allTopics, findsOneWidget);
+    expect(fixture.unexpected, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

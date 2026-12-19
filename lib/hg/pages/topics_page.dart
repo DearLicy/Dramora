@@ -68,6 +68,7 @@ class _TopicsPageState extends State<TopicsPage> {
                 child: Row(
                   children: [
                     IconButton(
+                      tooltip: '返回',
                       onPressed: () => Navigator.maybePop(context),
                       icon: const Icon(
                         Icons.arrow_back_ios_new_rounded,
@@ -477,6 +478,7 @@ class _TopicDetailPageState extends State<TopicDetailPage> {
                       top: top + 5,
                       left: 6,
                       child: IconButton(
+                        tooltip: '返回',
                         onPressed: () => Navigator.maybePop(context),
                         icon: const Icon(
                           Icons.arrow_back_ios_new_rounded,
