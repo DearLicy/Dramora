@@ -14,6 +14,23 @@ import 'package:guomu/hg/utils/hg_download_manager.dart';
 import 'package:guomu/hg/utils/hg_local_history.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// Exercises a rejected write through the public preferences platform API.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+class _WatchHistoryStore extends InMemorySharedPreferencesStore {
+  _WatchHistoryStore() : super.withData({});
+
+  bool rejectHistoryWrites = false;
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (rejectHistoryWrites && key == 'flutter.guomu.local.history.v1') {
+      return false;
+    }
+    return super.setValue(valueType, key, value);
+  }
+}
 
 class _DetailApi extends HgApi {
   _DetailApi() : super(baseUrl: 'https://example.test');
@@ -193,6 +210,74 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('分享短剧'), findsOneWidget);
     expect(find.text('刷新详情'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a rejected watch history deletion keeps resume and can retry', (
+    tester,
+  ) async {
+    final previous = SharedPreferencesStorePlatform.instance;
+    final store = _WatchHistoryStore();
+    SharedPreferences.resetStatic();
+    SharedPreferencesStorePlatform.instance = store;
+    addTearDown(() {
+      SharedPreferencesStorePlatform.instance = previous;
+      SharedPreferences.resetStatic();
+    });
+    final prefs = await SharedPreferences.getInstance();
+    HgLocalHistory.resetQueueForTesting();
+    for (final id in [1, 2]) {
+      await HgLocalHistory.save(
+        videoId: id,
+        title: '合成观看记录 $id',
+        cover: '',
+        episode: 1,
+        totalEpisodes: 1,
+        positionMs: 37000,
+      );
+    }
+    final api = _DetailApi();
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<HgApi>.value(value: api),
+          ChangeNotifierProvider(create: (_) => AuthController(api, prefs)),
+          ChangeNotifierProvider<HgDownloadManager>(
+            create: (_) => HgDownloadManager(api, prefs),
+          ),
+        ],
+        child: MaterialApp(
+          theme: buildHgTheme(Brightness.light),
+          home: const DramaDetailPage(videoId: 1),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> clearThisDrama() async {
+      await tester.tap(find.bySemanticsLabel('更多操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清除本剧观看记录'));
+      await tester.pumpAndSettle();
+    }
+
+    final resume = find.text('继续观看 · 第 1 集');
+    expect(resume, findsOneWidget);
+    store.rejectHistoryWrites = true;
+    await clearThisDrama();
+    expect(find.text('本剧观看记录未能清除，请重试'), findsOneWidget);
+    expect(find.text('本剧观看记录已清除'), findsNothing);
+    expect(resume, findsOneWidget);
+    expect((await HgLocalHistory.find(1))?.positionMs, 37000);
+
+    store.rejectHistoryWrites = false;
+    await clearThisDrama();
+    expect(find.text('本剧观看记录已清除'), findsOneWidget);
+    expect(find.text('立即播放 · 第 1 集'), findsOneWidget);
+    expect(resume, findsNothing);
+    await prefs.reload();
+    expect(await HgLocalHistory.find(1), isNull);
+    expect((await HgLocalHistory.find(2))?.positionMs, 37000);
     expect(tester.takeException(), isNull);
   });
 

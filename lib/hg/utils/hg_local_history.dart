@@ -71,7 +71,15 @@ abstract final class HgLocalHistory {
       final next = current
           .where((item) => item.dramaId != videoId)
           .toList(growable: false);
-      await prefs.setString(_key, jsonEncode(next.map(_toJson).toList()));
+      final payload = jsonEncode(next.map(_toJson).toList());
+      try {
+        if (await prefs.setString(_key, payload)) return;
+      } catch (_) {
+        // Either outcome means the deletion was not confirmed.
+      }
+      // SharedPreferences changes its in-memory value before the write returns.
+      await prefs.reload();
+      throw StateError('Watch history could not be updated');
     });
   }
 

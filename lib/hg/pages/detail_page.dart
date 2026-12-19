@@ -242,7 +242,14 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
                   color: Theme.of(sheetContext).colorScheme.error,
                   onTap: () async {
                     Navigator.pop(sheetContext);
-                    await HgLocalHistory.remove(widget.videoId);
+                    try {
+                      await HgLocalHistory.remove(widget.videoId);
+                    } catch (_) {
+                      if (mounted) {
+                        showHgSnack(context, '本剧观看记录未能清除，请重试');
+                      }
+                      return;
+                    }
                     if (mounted) {
                       setState(() => _history = null);
                       showHgSnack(context, '本剧观看记录已清除');
