@@ -789,6 +789,52 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final saved in [false, true]) {
+    testWidgets(
+      'detail ${saved ? 'unfollow' : 'follow'} waits, rolls back and can retry',
+      (tester) async {
+        _favoriteViewport(tester);
+        final pending = Completer<void>();
+        final api = _FavoriteShellApi(collected: saved)..nextWrite = pending;
+        await _mountHistoryShell(
+          tester,
+          apiOverride: api,
+          favorites: {if (saved) _collectionCard.id},
+        );
+        await _openFavoriteFromHome(tester);
+
+        final button = find.byKey(const ValueKey('hg-detail-follow'));
+        Finder label(String text) => find.descendant(
+          of: button,
+          matching: find.text(text),
+        );
+        final expected = (_collectionCard.id, !saved);
+        expect(api.writes, [expected]);
+        expect(label('处理中'), findsOneWidget);
+        expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+        await tester.tapAt(tester.getCenter(button));
+        await tester.pump();
+        expect(api.writes, [expected]);
+        expect(api.collected, saved);
+
+        pending.completeError(const HgApiException('合成收藏暂不可用'));
+        await tester.pumpAndSettle();
+        expect(find.text('合成收藏暂不可用'), findsOneWidget);
+        expect(label(saved ? '已追剧' : '追剧'), findsOneWidget);
+        expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(api.writes, [expected, expected]);
+        expect(api.collected, !saved);
+        expect(label(saved ? '追剧' : '已追剧'), findsOneWidget);
+        expect(label('处理中'), findsNothing);
+        expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('a failed favorite does not invalidate the profile cache', (
     tester,
   ) async {

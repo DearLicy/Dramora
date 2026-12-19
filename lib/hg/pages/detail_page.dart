@@ -59,6 +59,7 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
   HgPlaylistItem? _history;
   Object? _error;
   bool _addingDownload = false;
+  bool _favoritePending = false;
 
   @override
   void initState() {
@@ -309,6 +310,8 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
   }
 
   Future<void> _toggleFavorite() async {
+    if (_favoritePending) return;
+    setState(() => _favoritePending = true);
     try {
       await runAuthenticated(context, () async {
         HapticFeedback.mediumImpact();
@@ -317,6 +320,8 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
       });
     } catch (error) {
       if (mounted) showHgSnack(context, cleanError(error));
+    } finally {
+      if (mounted) setState(() => _favoritePending = false);
     }
   }
 
@@ -368,7 +373,7 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
             children: [
               OutlinedButton.icon(
                 key: const ValueKey('hg-detail-follow'),
-                onPressed: _toggleFavorite,
+                onPressed: _favoritePending ? null : _toggleFavorite,
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(56, 50),
                   padding: const EdgeInsets.symmetric(horizontal: 15),
@@ -388,7 +393,13 @@ class _DramaDetailPageState extends State<DramaDetailPage> {
                 icon: Icon(
                   favorite ? Icons.star_rounded : Icons.star_border_rounded,
                 ),
-                label: Text(favorite ? '已追剧' : '追剧'),
+                label: Text(
+                  _favoritePending
+                      ? '处理中'
+                      : favorite
+                      ? '已追剧'
+                      : '追剧',
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
