@@ -20,7 +20,7 @@ class TopicsPage extends StatefulWidget {
 
 class _TopicsPageState extends State<TopicsPage> {
   List<HgTopic> _items = const [];
-  bool _loading = true;
+  bool _loading = false;
   Object? _error;
 
   @override
@@ -29,13 +29,17 @@ class _TopicsPageState extends State<TopicsPage> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool refresh = false}) async {
+    if (_loading) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final page = await context.read<HgApi>().topics(size: 30);
+      final api = context.read<HgApi>();
+      final page = refresh
+          ? await api.refreshTopics(size: 30)
+          : await api.topics(size: 30);
       if (mounted) setState(() => _items = page.items);
     } catch (error) {
       if (mounted) setState(() => _error = error);
@@ -56,7 +60,7 @@ class _TopicsPageState extends State<TopicsPage> {
     return Scaffold(
       backgroundColor: context.hgSurfaceLow,
       body: HgRefreshIndicator(
-        onRefresh: _load,
+        onRefresh: () => _load(refresh: true),
         child: CustomScrollView(
           physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics(),
@@ -93,7 +97,10 @@ class _TopicsPageState extends State<TopicsPage> {
               const SliverToBoxAdapter(child: HgLoading())
             else if (_error != null && _items.isEmpty)
               SliverToBoxAdapter(
-                child: HgErrorState(error: _error!, onRetry: _load),
+                child: HgErrorState(
+                  error: _error!,
+                  onRetry: () => _load(refresh: true),
+                ),
               )
             else if (_items.isEmpty)
               const SliverToBoxAdapter(
@@ -103,6 +110,23 @@ class _TopicsPageState extends State<TopicsPage> {
                 ),
               )
             else ...[
+              if (_error != null)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Semantics(
+                        liveRegion: true,
+                        child: TextButton.icon(
+                          onPressed: () => _load(refresh: true),
+                          icon: const Icon(Icons.refresh_rounded, size: 17),
+                          label: const Text('刷新失败，重试'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),

@@ -28,6 +28,7 @@ class _HomeResponses {
   bool emptyLatest = false;
   bool failTopics = false;
   bool haveTopic = false;
+  Map<String, Object> topicSummary = _recoveredTopic;
 
   int times(String path) => requests.where((value) => value == path).length;
 
@@ -66,12 +67,12 @@ class _HomeResponses {
             } else if (path == '/api/topics') {
               if (failTopics) code = 503;
               data = {
-                'items': [if (haveTopic) _recoveredTopic],
+                'items': [if (haveTopic) topicSummary],
                 'total': haveTopic ? 1 : 0,
               };
             } else if (path == '/api/topics/synthetic-recovered-topic') {
               data = {
-                'topic': _recoveredTopic,
+                'topic': topicSummary,
                 'videos': {'items': <Object>[]},
               };
             } else if (path == '/api/ranks/hot' ||
@@ -128,10 +129,9 @@ Future<void> _mount(WidgetTester tester, _HomeResponses responses) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _pull(WidgetTester tester) async {
-  final page = find.byType(HomePage);
+Future<void> _pull(WidgetTester tester, {Finder? page}) async {
   final scroll = find.descendant(
-    of: page,
+    of: page ?? find.byType(HomePage),
     matching: find.byType(CustomScrollView),
   );
   await tester.dragFrom(
@@ -207,6 +207,60 @@ void main() {
     expect(fixture.times('/api/topics'), 1);
     expect(find.text('专题加载失败，重试'), findsNothing);
     expect(find.text('合成旧推荐'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('topic directory refresh reads fresh data and can retry a 503', (
+    tester,
+  ) async {
+    final fixture = _HomeResponses()..haveTopic = true;
+    await _mount(tester, fixture);
+    final homeScroll = find.descendant(
+      of: find.byType(HomePage),
+      matching: find.byType(CustomScrollView),
+    );
+    final homeScrollable = find.descendant(
+      of: homeScroll,
+      matching: find.byType(Scrollable),
+    ).first;
+    final homePosition = tester.state<ScrollableState>(homeScrollable).position;
+    homePosition.jumpTo(homePosition.maxScrollExtent);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全部专题').hitTestable());
+    await tester.pumpAndSettle();
+
+    final directory = find.byType(TopicsPage);
+    final oldTopic = find.descendant(
+      of: directory,
+      matching: find.text('合成恢复专题'),
+    ).hitTestable();
+    expect(oldTopic, findsWidgets);
+    expect(fixture.times('/api/topics'), 2);
+
+    fixture.failTopics = true;
+    await _pull(tester, page: directory);
+    final retry = find.text('刷新失败，重试').hitTestable();
+    expect(fixture.times('/api/topics'), 3);
+    expect(oldTopic, findsWidgets);
+    expect(retry, findsOneWidget);
+
+    fixture.failTopics = false;
+    fixture.topicSummary = {..._recoveredTopic, 'title': '合成刷新后专题'};
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(fixture.times('/api/topics'), 4);
+    expect(oldTopic, findsNothing);
+    expect(find.text('合成刷新后专题').hitTestable(), findsWidgets);
+    expect(retry, findsNothing);
+
+    fixture.haveTopic = false;
+    await _pull(tester, page: directory);
+    expect(fixture.times('/api/topics'), 5);
+    expect(find.text('暂时没有专题'), findsOneWidget);
+    expect(retry, findsNothing);
+    expect(fixture.times('/api/home'), 1);
+    expect(fixture.times('/api/videos'), 1);
+    expect(fixture.unexpected, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

@@ -841,8 +841,19 @@ class HgApi {
     _invalidateData('post:$id');
   }
 
-  Future<HgPage<HgTopic>> topics({int page = 1, int size = 12}) async {
-    final data = await _cachedData(
+  Future<HgPage<HgTopic>> topics({int page = 1, int size = 12}) =>
+      _topics(page, size);
+
+  Future<HgPage<HgTopic>> refreshTopics({int page = 1, int size = 12}) =>
+      _topics(page, size, refresh: true);
+
+  Future<HgPage<HgTopic>> _topics(
+    int page,
+    int size, {
+    bool refresh = false,
+  }) async {
+    final read = refresh ? _refreshData : _cachedData;
+    final data = await read(
       'topics:$page:$size',
       const Duration(hours: 24),
       () => _request('GET', '/api/topics?page=$page&size=$size'),
