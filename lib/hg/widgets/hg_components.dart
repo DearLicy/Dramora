@@ -204,7 +204,43 @@ class HgVideoGridCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                Positioned.fill(
+                  child: _GridCardFocusOutline(borderRadius: radius),
+                ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GridCardFocusOutline extends StatelessWidget {
+  const _GridCardFocusOutline({required this.borderRadius});
+
+  final BorderRadius borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    // InkWell already owns focus and activation; the poster covers its
+    // Material ink highlight. Paint above the poster without adding a stop.
+    if (!(Focus.maybeOf(context)?.hasPrimaryFocus ?? false)) {
+      return const SizedBox.shrink();
+    }
+    return IgnorePointer(
+      child: DecoratedBox(
+        key: const ValueKey('hg-grid-card-focus-outline'),
+        decoration: BoxDecoration(
+          borderRadius: borderRadius,
+          border: Border.all(color: Colors.black, width: 2),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(2),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: borderRadius.subtract(BorderRadius.circular(2)),
+              border: Border.all(color: Colors.white, width: 2),
             ),
           ),
         ),
