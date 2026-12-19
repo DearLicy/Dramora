@@ -51,6 +51,9 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
   Widget build(BuildContext context) {
     final controller = context.watch<HgAnnouncementController>();
     final announcements = controller.announcements;
+    final error = controller.lastError;
+    final waitingForFeed =
+        controller.isRefreshing || controller.lastCheckedAt == null;
     return Scaffold(
       backgroundColor: context.hgSurfaceLow,
       appBar: AppBar(
@@ -88,14 +91,28 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 34),
           children: [
             const _AnnouncementIntro(),
-            if (controller.lastError != null) ...[
+            if (error != null) ...[
               const SizedBox(height: 10),
-              _AnnouncementNetworkNotice(message: controller.lastError!),
+              _AnnouncementNetworkNotice(
+                message: error,
+                showingPrevious: announcements.isNotEmpty,
+              ),
             ],
             const SizedBox(height: 18),
-            if (announcements.isEmpty)
-              const _AnnouncementEmpty()
-            else
+            if (announcements.isEmpty) ...[
+              if (error == null)
+                waitingForFeed
+                    ? const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 32),
+                        child: Center(
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text('正在获取公告…'),
+                          ),
+                        ),
+                      )
+                    : const _AnnouncementEmpty(),
+            ] else
               for (var index = 0; index < announcements.length; index++) ...[
                 _AnnouncementCard(
                   announcement: announcements[index],
@@ -182,9 +199,13 @@ class _AnnouncementIntro extends StatelessWidget {
 }
 
 class _AnnouncementNetworkNotice extends StatelessWidget {
-  const _AnnouncementNetworkNotice({required this.message});
+  const _AnnouncementNetworkNotice({
+    required this.message,
+    required this.showingPrevious,
+  });
 
   final String message;
+  final bool showingPrevious;
 
   @override
   Widget build(BuildContext context) {
@@ -200,7 +221,9 @@ class _AnnouncementNetworkNotice extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '$message，当前显示上次成功获取的公告。',
+              showingPrevious
+                  ? '$message，仍可查看已加载的公告。'
+                  : '$message，请点刷新公告重试。',
               style: TextStyle(color: context.hgMuted, fontSize: 10.5),
             ),
           ),

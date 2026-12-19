@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -22,6 +23,69 @@ HgAnnouncement _announcement() => HgAnnouncement.fromJson({
 });
 
 void main() {
+  testWidgets(
+    'announcement center separates pending, failed and confirmed empty feeds',
+    (tester) async {
+      final emptyFeed = jsonEncode({
+        'schema_version': 1,
+        'updated_at': '2026-11-26T20:00:00Z',
+        'announcements': [],
+      });
+      SharedPreferences.setMockInitialValues({
+        HgAnnouncementController.cacheKey: emptyFeed,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final pending = Completer<void>();
+      var succeeds = false;
+      final controller = HgAnnouncementController(
+        prefs,
+        fetcher: (_) async {
+          if (succeeds) return emptyFeed;
+          await pending.future;
+          return null;
+        },
+      );
+      addTearDown(controller.dispose);
+
+      try {
+        await tester.pumpWidget(
+          ChangeNotifierProvider.value(
+            value: controller,
+            child: MaterialApp(
+              theme: buildHgTheme(Brightness.light),
+              home: const AnnouncementsPage(),
+            ),
+          ),
+        );
+        await tester.pump();
+        final empty = find.text('暂时没有公告');
+        final loading = find.text('正在获取公告…');
+        final error = find.text('暂时无法获取远程公告，请点刷新公告重试。');
+        expect(loading, findsOneWidget);
+        expect(empty, findsNothing);
+
+        pending.complete();
+        await tester.pumpAndSettle();
+        expect(error, findsOneWidget);
+        expect(loading, findsNothing);
+        expect(empty, findsNothing);
+
+        succeeds = true;
+        await tester.tap(find.byTooltip('刷新公告'));
+        await tester.pumpAndSettle();
+        expect(error, findsNothing);
+        expect(loading, findsNothing);
+        expect(empty, findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        if (!pending.isCompleted) {
+          pending.complete();
+          await tester.pumpAndSettle();
+        }
+      }
+    },
+  );
+
   for (final large in [true, false]) {
     testWidgets('announcement footer is readable with large text: $large', (
       tester,
