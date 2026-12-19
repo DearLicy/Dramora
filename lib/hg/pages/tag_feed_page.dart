@@ -277,16 +277,28 @@ class _TagFeedPageState extends State<TagFeedPage> {
               ),
               SliverToBoxAdapter(
                 child: SizedBox(
-                  height: 44,
+                  height: 48,
                   child: Center(
                     child: _loadingMore
                         ? const SizedBox(
                             width: 20,
                             height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                             child: CircularProgressIndicator(
+                               strokeWidth: 2,
+                               semanticsLabel: '正在加载更多短剧',
+                             ),
+                          )
+                        : _page < _pages
+                        ? TextButton.icon(
+                            onPressed: _loadMore,
+                            style: TextButton.styleFrom(
+                              overlayColor: theme.colorScheme.primary,
+                            ),
+                            icon: const Icon(Icons.expand_more_rounded),
+                            label: const Text('加载更多'),
                           )
                         : Text(
-                            _page >= _pages ? '已经到底了' : '',
+                            '已经到底了',
                             style: TextStyle(
                               color: theme.colorScheme.onSurface.withValues(
                                 alpha: 0.32,

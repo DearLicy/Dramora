@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -7,15 +9,22 @@ import 'package:guomu/hg/models/hg_models.dart';
 import 'package:guomu/hg/pages/tag_feed_page.dart';
 import 'package:guomu/hg/pages/tags_page.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
+import 'package:guomu/hg/widgets/hg_components.dart';
 import 'package:provider/provider.dart';
 
 class _TagsApi extends HgApi {
-  _TagsApi({this.directoryFails = false, this.hotFails = false})
+  _TagsApi({
+    this.directoryFails = false,
+    this.hotFails = false,
+    this.feedPage,
+  })
     : super(baseUrl: 'https://example.test');
 
   bool directoryFails;
   bool hotFails;
+  final Future<HgPage<HgVideoCard>> Function(int page)? feedPage;
   final openedTags = <String>[];
+  final requestedTagPages = <int>[];
 
   @override
   Future<HgTagDirectory> tagDirectory() async {
@@ -53,6 +62,9 @@ class _TagsApi extends HgApi {
     int size = 20,
   }) async {
     openedTags.add(tag);
+    requestedTagPages.add(page);
+    final respond = feedPage;
+    if (respond != null) return respond(page);
     return const HgPage<HgVideoCard>(
       items: [],
       pagination: HgPagination(page: 1, pages: 1, size: 24, total: 0),
@@ -157,6 +169,58 @@ void main() {
     await tester.tap(find.text('都市故事'));
     await tester.pumpAndSettle();
     expect(api.openedTags, ['都市故事']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('short tag feeds can load the next page without scrolling', (
+    tester,
+  ) async {
+    final next = Completer<HgPage<HgVideoCard>>();
+    final api = _TagsApi(
+      feedPage: (page) async {
+        if (page == 1) {
+          return const HgPage<HgVideoCard>(
+            items: [HgVideoCard(id: 41, title: '第一页短剧', cover: '')],
+            pagination: HgPagination(page: 1, pages: 2),
+          );
+        }
+        return next.future;
+      },
+    );
+    List<int> shownIds() => tester
+        .widgetList<HgVideoGridCard>(find.byType(HgVideoGridCard))
+        .map((card) => card.video.id)
+        .toList();
+
+    await _openTagDirectory(tester, api);
+    await tester.tap(find.text('现代题材'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('都市故事'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TagFeedPage), findsOneWidget);
+    expect(shownIds(), [41]);
+    expect(api.requestedTagPages, [1]);
+
+    final more = find.text('加载更多');
+    expect(more.hitTestable(), findsOneWidget);
+    await tester.tap(more);
+    await tester.pump();
+    expect(api.requestedTagPages, [1, 2]);
+    expect(shownIds(), [41]);
+    expect(more, findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    next.complete(
+      const HgPage<HgVideoCard>(
+        items: [HgVideoCard(id: 42, title: '第二页短剧', cover: '')],
+        pagination: HgPagination(page: 2, pages: 2),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(shownIds(), [41, 42]);
+    expect(api.requestedTagPages, [1, 2]);
+    expect(more, findsNothing);
+    expect(find.text('已经到底了'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
