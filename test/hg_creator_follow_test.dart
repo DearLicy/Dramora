@@ -25,11 +25,18 @@ final _worksCard = find.byWidgetPredicate(
 );
 
 class _CreatorApi extends HgApi {
-  _CreatorApi({this.initialProfile, this.initialWorks})
+  _CreatorApi({
+    this.initialProfile,
+    this.initialWorks,
+    this.paginatedWorks = false,
+  })
     : super(baseUrl: 'https://example.test');
 
   final Completer<HgUser>? initialProfile;
   final Completer<HgPage<HgVideoCard>>? initialWorks;
+  final bool paginatedWorks;
+  bool failNextWorks = true;
+  final workPages = <int>[];
   final followRequests = <({int id, bool on, Completer<void> response})>[];
   int profileRequests = 0;
   int worksRequests = 0;
@@ -48,6 +55,21 @@ class _CreatorApi extends HgApi {
     int size = 20,
   }) async {
     worksRequests++;
+    workPages.add(page);
+    if (paginatedWorks) {
+      if (page == 2 && failNextWorks) {
+        throw const HgApiException('合成下一页读取失败', statusCode: 503);
+      }
+      return HgPage(
+        items: page == 1
+            ? [
+                for (var i = 1; i <= 12; i++)
+                  HgVideoCard(id: i, title: '合成作品 $i', cover: ''),
+              ]
+            : const [HgVideoCard(id: 13, title: '恢复的作品', cover: '')],
+        pagination: HgPagination(page: page, pages: 2, total: 13),
+      );
+    }
     return (worksRequests == 1 ? initialWorks?.future : null) ??
         Future.value(_works);
   }
@@ -150,6 +172,50 @@ void main() {
     expect(_worksCard.hitTestable(), findsOneWidget);
     expect(api.profileRequests, 2);
     expect(api.worksRequests, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('creator list keeps its works and retries only the failed page', (
+    tester,
+  ) async {
+    final api = _CreatorApi(paginatedWorks: true);
+    await _openCreator(tester, api);
+    await tester.pumpAndSettle();
+    Finder card(int id) => find.byWidgetPredicate(
+      (widget) => widget is HgVideoGridCard && widget.video.id == id,
+    );
+    expect(card(1), findsOneWidget);
+    expect(find.text(_creator.nickname), findsOneWidget);
+    final scroll = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(card(12), findsOneWidget);
+    expect(api.workPages, [1, 2]);
+    expect(find.byType(HgErrorState), findsNothing);
+    final retry = find.text('下一页加载失败，重试');
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    expect(retry.hitTestable(), findsOneWidget);
+
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(card(1), findsOneWidget);
+    expect(find.text(_creator.nickname), findsOneWidget);
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(api.workPages, [1, 2]);
+
+    api.failNextWorks = false;
+    await tester.tap(retry.hitTestable());
+    await tester.pumpAndSettle();
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(card(13), findsOneWidget);
+    expect(retry, findsNothing);
+    expect(api.workPages, [1, 2, 2]);
+    expect(api.profileRequests, 1);
     expect(tester.takeException(), isNull);
   });
 

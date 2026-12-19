@@ -31,6 +31,7 @@ class _CreatorPageState extends State<CreatorPage> {
   int _pages = 1;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _loadMoreFailed = false;
   bool _following = false;
   bool _followPending = false;
   int _followRevision = 0;
@@ -55,7 +56,9 @@ class _CreatorPageState extends State<CreatorPage> {
   }
 
   void _onScroll() {
-    if (_scroll.hasClients && _scroll.position.extentAfter < 500) {
+    if (!_loadMoreFailed &&
+        _scroll.hasClients &&
+        _scroll.position.extentAfter < 500) {
       _loadMore();
     }
   }
@@ -90,6 +93,7 @@ class _CreatorPageState extends State<CreatorPage> {
     setState(() {
       _loading = true;
       _loadingMore = false;
+      _loadMoreFailed = false;
       _error = null;
     });
     try {
@@ -117,7 +121,10 @@ class _CreatorPageState extends State<CreatorPage> {
   Future<void> _loadMore() async {
     if (_loading || _error != null || _loadingMore || _page >= _pages) return;
     final revision = _worksRevision;
-    setState(() => _loadingMore = true);
+    setState(() {
+      _loadingMore = true;
+      _loadMoreFailed = false;
+    });
     try {
       final page = await context.read<HgApi>().videosByUser(
         widget.userId,
@@ -135,9 +142,9 @@ class _CreatorPageState extends State<CreatorPage> {
         _page = page.pagination.page;
         _pages = page.pagination.pages;
       });
-    } catch (error) {
+    } catch (_) {
       if (mounted && revision == _worksRevision) {
-        showHgSnack(context, cleanError(error));
+        setState(() => _loadMoreFailed = true);
       }
     } finally {
       if (mounted && revision == _worksRevision) {
@@ -435,6 +442,12 @@ class _CreatorPageState extends State<CreatorPage> {
                             height: 22,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           ),
+                        )
+                      : _loadMoreFailed
+                      ? TextButton.icon(
+                          onPressed: _loadMore,
+                          icon: const Icon(Icons.refresh_rounded, size: 17),
+                          label: const Text('下一页加载失败，重试'),
                         )
                       : const SizedBox(height: 30),
                 ),
