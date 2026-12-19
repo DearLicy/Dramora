@@ -89,6 +89,8 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
+enum _HomeTopicsState { idle, failed, retrying }
+
 class _HomePageState extends State<HomePage> {
   static const _fallbackCategories = [
     HgVideoCategory(
@@ -110,6 +112,7 @@ class _HomePageState extends State<HomePage> {
   List<HgVideoCard> _latest = const [];
   List<HgRankItem> _hotRank = const [];
   List<HgTopic> _topics = const [];
+  _HomeTopicsState _topicsState = _HomeTopicsState.idle;
   List<HgVideoCategory> _categories = _fallbackCategories;
   HgHomeData _home = const HgHomeData();
   bool _loading = true;
@@ -185,10 +188,29 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> _applyTopics(Future<HgPage<HgTopic>?> request) async {
+    final page = await request;
+    if (!mounted) return;
+    setState(() {
+      if (page != null) _topics = page.items;
+      _topicsState = page == null
+          ? _HomeTopicsState.failed
+          : _HomeTopicsState.idle;
+    });
+  }
+
+  Future<void> _retryTopics() async {
+    if (_topicsState != _HomeTopicsState.failed) return;
+    final api = context.read<HgApi>();
+    setState(() => _topicsState = _HomeTopicsState.retrying);
+    await _applyTopics(_readSection(() => api.topics(size: 12)));
+  }
+
   Future<void> _loadSections() async {
     setState(() {
       _loading = true;
       _coldCoreUnavailable = false;
+      _topicsState = _HomeTopicsState.idle;
       _error = null;
     });
     try {
@@ -237,7 +259,7 @@ class _HomePageState extends State<HomePage> {
 
       await Future.wait([
         showWhenReady(ranking, (items) => _hotRank = items),
-        showWhenReady(topics, (page) => _topics = page.items),
+        _applyTopics(topics),
         showWhenReady(categories, (items) => _categories = items),
       ]);
     } catch (error) {
@@ -610,7 +632,8 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                     ],
-                    if (topics.isNotEmpty) ...[
+                    if (topics.isNotEmpty ||
+                        _topicsState != _HomeTopicsState.idle)
                       SliverToBoxAdapter(
                         child: _SectionHeader(
                           title: '专题推荐',
@@ -618,6 +641,30 @@ class _HomePageState extends State<HomePage> {
                           onMore: _openTopics,
                         ),
                       ),
+                    if (_topicsState != _HomeTopicsState.idle)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: horizontal),
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Semantics(
+                              liveRegion: true,
+                              child: TextButton.icon(
+                                onPressed: _topicsState == _HomeTopicsState.failed
+                                    ? _retryTopics
+                                    : null,
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: Text(
+                                  _topicsState == _HomeTopicsState.retrying
+                                      ? '正在重试专题…'
+                                      : '专题加载失败，重试',
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (topics.isNotEmpty)
                       SliverToBoxAdapter(
                         child: SizedBox(
                           height: 192,
@@ -639,7 +686,6 @@ class _HomePageState extends State<HomePage> {
                           ),
                         ),
                       ),
-                    ],
                     const SliverToBoxAdapter(child: SizedBox(height: 34)),
                   ],
                 ),
