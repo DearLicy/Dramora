@@ -87,6 +87,18 @@ class _PagedInboxApi extends _InboxApi {
   }
 }
 
+class _RefreshingInboxApi extends _InboxApi {
+  int requests = 0;
+  final refreshResponse = Completer<HgPage<HgUserMessage>>();
+
+  @override
+  Future<HgPage<HgUserMessage>> myMessages({int page = 1, int size = 30}) {
+    requests++;
+    if (requests == 1) return super.myMessages(page: page, size: size);
+    return refreshResponse.future;
+  }
+}
+
 Future<void> _showInbox(
   WidgetTester tester,
   _InboxApi api, {
@@ -268,6 +280,48 @@ void main() {
     api.reads.single.response.complete();
     await tester.pumpAndSettle();
     expect(_bodyInSheet, findsOneWidget);
+    await _close(tester);
+    expect(find.text('全部已读'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a slow inbox refresh cannot undo a confirmed read receipt', (
+    tester,
+  ) async {
+    final api = _RefreshingInboxApi();
+    await _showInbox(tester, api);
+    await _open(tester);
+    await _close(tester);
+    expect(api.reads.map((request) => request.id), [17]);
+    expect(api.reads.single.response.isCompleted, isFalse);
+
+    await tester.dragFrom(
+      tester.getTopLeft(find.byType(ListView)) + const Offset(190, 100),
+      const Offset(0, 460),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(api.requests, 2);
+    expect(api.refreshResponse.isCompleted, isFalse);
+
+    api.reads.single.response.complete();
+    await tester.pump();
+    api.refreshResponse.complete(
+      _messages(1, [_message, _replacement.copyWith(isRead: false)], pages: 1),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('全部已读'), findsOneWidget);
+
+    await _open(tester);
+    expect(_bodyInSheet, findsOneWidget);
+    expect(api.reads.map((request) => request.id), [17]);
+    await _close(tester);
+
+    await tester.tap(find.text(_replacement.title));
+    await tester.pumpAndSettle();
+    expect(api.reads.map((request) => request.id), [17, 18]);
+    api.reads.last.response.complete();
+    await tester.pumpAndSettle();
     await _close(tester);
     expect(find.text('全部已读'), findsNothing);
     expect(tester.takeException(), isNull);

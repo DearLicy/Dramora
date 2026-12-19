@@ -281,6 +281,7 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
   bool _markingAll = false;
   bool _messageSheetOpen = false;
   final Set<int> _reading = {};
+  Set<int>? _readsDuringRefresh;
   Object? _error;
 
   int get _unread => _items.where((item) => !item.isRead).length;
@@ -294,6 +295,8 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
 
   Future<void> _load() async {
     final revision = ++_listRevision;
+    final confirmedReads = <int>{};
+    _readsDuringRefresh = confirmedReads;
     setState(() {
       _loading = true;
       _loadingOlder = false;
@@ -304,7 +307,14 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
       final response = await context.read<HgApi>().myMessages(size: _pageSize);
       if (!mounted || revision != _listRevision) return;
       setState(() {
-        _items = response.items;
+        // This list may have been read before an in-flight receipt succeeded.
+        _items = [
+          for (final message in response.items)
+            if (!message.isRead && confirmedReads.contains(message.id))
+              message.copyWith(isRead: true)
+            else
+              message,
+        ];
         _page = response.pagination.page;
         _pages = response.pagination.pages;
       });
@@ -314,6 +324,7 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
       }
     } finally {
       if (mounted && revision == _listRevision) {
+        _readsDuringRefresh = null;
         setState(() => _loading = false);
       }
     }
@@ -398,6 +409,7 @@ class _MyMessagesPageState extends State<MyMessagesPage> {
         updated = await sendReceipt();
       }
       if (updated != true || !mounted) return;
+      _readsDuringRefresh?.add(message.id);
       setState(
         () => _items = _items
             .map(
