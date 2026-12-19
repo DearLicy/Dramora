@@ -4,9 +4,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/auth/app_controllers.dart';
 import 'package:guomu/hg/pages/home_page.dart';
+import 'package:guomu/hg/pages/topics_page.dart';
 import 'package:guomu/hg/theme/hg_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+const _recoveredTopic = {
+  'id': 305,
+  'title': '合成恢复专题',
+  'slug': 'synthetic-recovered-topic',
+  'cover': '',
+};
 
 class _HomeResponses {
   final requests = <String>[];
@@ -17,6 +25,8 @@ class _HomeResponses {
   bool failLatest = false;
   bool emptyOverview = false;
   bool emptyLatest = false;
+  bool failTopics = false;
+  bool haveTopic = false;
 
   int times(String path) => requests.where((value) => value == path).length;
 
@@ -52,8 +62,18 @@ class _HomeResponses {
                 ],
                 'total': emptyLatest ? 0 : 1,
               };
+            } else if (path == '/api/topics') {
+              if (failTopics) code = 503;
+              data = {
+                'items': [if (haveTopic) _recoveredTopic],
+                'total': haveTopic ? 1 : 0,
+              };
+            } else if (path == '/api/topics/synthetic-recovered-topic') {
+              data = {
+                'topic': _recoveredTopic,
+                'videos': {'items': <Object>[]},
+              };
             } else if (path == '/api/ranks/hot' ||
-                path == '/api/topics' ||
                 path == '/api/site/categories/video') {
               data = {'items': <Object>[]};
             } else if (path == '/api/videos/101' || path == '/api/videos/202') {
@@ -123,6 +143,72 @@ Future<void> _pull(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a failed home topics section can be retried without reloading home', (
+    tester,
+  ) async {
+    final fixture = _HomeResponses()..failTopics = true;
+    await _mount(tester, fixture);
+    expect(find.text('合成旧推荐'), findsWidgets);
+    expect(find.text('合成旧上新'), findsWidgets);
+    expect(find.text('重试加载首页'), findsNothing);
+    expect(fixture.times('/api/topics'), 1);
+
+    final scroll = find.descendant(
+      of: find.byType(HomePage),
+      matching: find.byType(CustomScrollView),
+    );
+    final scrollable = find.descendant(
+      of: scroll,
+      matching: find.byType(Scrollable),
+    ).first;
+    final position = tester.state<ScrollableState>(scrollable).position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final retry = find.text('专题加载失败，重试').hitTestable();
+    expect(retry, findsOneWidget, reason: '仅专题失败时，首页应提供专题自己的重试');
+
+    fixture.failTopics = false;
+    fixture.haveTopic = true;
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(retry, findsNothing);
+    expect(fixture.times('/api/topics'), 2);
+    expect(fixture.times('/api/home'), 1);
+    expect(fixture.times('/api/videos'), 1);
+    expect(fixture.times('/api/ranks/hot'), 1);
+    expect(fixture.times('/api/site/categories/video'), 1);
+
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final topic = find.text('合成恢复专题').hitTestable();
+    expect(topic, findsWidgets);
+    await tester.tap(topic.first);
+    await tester.pumpAndSettle();
+    final detail = find.byType(TopicDetailPage);
+    expect(
+      tester.widget<TopicDetailPage>(detail).topic.slug,
+      'synthetic-recovered-topic',
+    );
+    expect(fixture.times('/api/topics/synthetic-recovered-topic'), 1);
+    await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded).hitTestable());
+    await tester.pumpAndSettle();
+    expect(topic, findsWidgets);
+    expect(fixture.times('/api/topics'), 2);
+    expect(fixture.unexpected, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a successful empty home topics section does not offer retry', (
+    tester,
+  ) async {
+    final fixture = _HomeResponses();
+    await _mount(tester, fixture);
+    expect(fixture.times('/api/topics'), 1);
+    expect(find.text('专题加载失败，重试'), findsNothing);
+    expect(find.text('合成旧推荐'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('cold home with two failed feeds offers in-place core retry', (
     tester,
   ) async {
