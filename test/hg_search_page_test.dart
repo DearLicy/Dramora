@@ -758,17 +758,18 @@ void main() {
       final outline = find.byKey(const ValueKey('hg-grid-card-focus-outline'));
       Finder inCard(Finder card) =>
           find.descendant(of: card, matching: outline);
-      bool isFocused(Finder card, String title) {
-        final label = find.descendant(of: card, matching: find.text(title));
-        return Focus.maybeOf(tester.element(label))?.hasPrimaryFocus == true;
+      bool isFocused(Finder card) {
+        final poster = find.descendant(of: card, matching: find.byType(Stack));
+        return Focus.maybeOf(tester.element(poster.first))?.hasPrimaryFocus ==
+            true;
       }
 
       expect(outline, findsNothing);
-      for (var i = 0; i < 10 && !isFocused(first, '短剧41'); i++) {
+      for (var i = 0; i < 10 && !isFocused(first); i++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pumpAndSettle();
       }
-      expect(isFocused(first, '短剧41'), isTrue);
+      expect(isFocused(first), isTrue);
       expect(
         inCard(first),
         findsOneWidget,
@@ -779,7 +780,7 @@ void main() {
 
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
-      expect(isFocused(second, '短剧42'), isTrue);
+      expect(isFocused(second), isTrue);
       expect(inCard(first), findsNothing);
       expect(inCard(second), findsOneWidget);
       HgLocalHistory.resetQueueForTesting();
