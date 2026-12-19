@@ -418,6 +418,54 @@ void main() {
     },
   );
 
+  testWidgets('automatic stream recovery keeps a paused episode paused', (
+    tester,
+  ) async {
+    await mount(tester, accessible: true);
+    List<int> episodePlayers() => platform.sources.entries
+        .where((entry) => entry.value.endsWith('/1.m3u8'))
+        .map((entry) => entry.key)
+        .toList();
+    final original = episodePlayers().single;
+
+    const right = Offset(320, 300);
+    await tester.tapAt(right);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(right);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    const saved = Duration(seconds: 10);
+    expect(platform.positions[original], saved);
+
+    await tapSurface(tester);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(platform.playing[original], isFalse);
+    platform.events[original]!.addError(
+      PlatformException(code: 'VideoError', message: 'synthetic media error'),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(episodePlayers(), hasLength(2));
+    final recovered = episodePlayers().last;
+    expect(platform.positions[recovered], saved);
+    expect(platform.playing[recovered], isFalse);
+    expect(platform.starts.where((event) => event.id == recovered), isEmpty);
+
+    final play = find.byKey(const ValueKey('hg-playback-play-button'));
+    expect(play.hitTestable(), findsOneWidget);
+    await tester.tap(play);
+    await tester.pump();
+    expect(platform.playing[recovered], isTrue);
+    expect(platform.positions[recovered], saved);
+    expect(
+      platform.starts.where((event) => event.id == recovered),
+      hasLength(1),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('double tap right seeks forward ten seconds', (tester) async {
     await mount(tester);
     final right = Offset(320, 300);

@@ -1120,6 +1120,10 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
   void _handleControllerChanged() {
     final controller = _controller;
     if (controller != null && controller.hasError) {
+      // Scrubbing may pause a playing controller temporarily. Keep that
+      // behavior separate from an episode the user has left paused.
+      final playWhenVisible =
+          _lastPlaying != false || _scrubbing || _seeking || _horizontalSeeking;
       if (_lastPlaying != false) {
         _lastPlaying = false;
         if (widget.active) widget.onPlaybackStateChanged(false);
@@ -1127,7 +1131,9 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
       if (_initializing || _recovering) return;
       _recovering = true;
       // ChangeNotifier must finish notifying before its controller is disposed.
-      scheduleMicrotask(() => _recoverPlayback(controller));
+      scheduleMicrotask(
+        () => _recoverPlayback(controller, playWhenVisible: playWhenVisible),
+      );
       return;
     }
     if (_lastPlaying != controller?.isPlaying) {
@@ -1144,7 +1150,10 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
     _emitProgress();
   }
 
-  Future<void> _recoverPlayback(HgVideoController controller) async {
+  Future<void> _recoverPlayback(
+    HgVideoController controller, {
+    required bool playWhenVisible,
+  }) async {
     try {
       if (!mounted || !identical(controller, _controller)) return;
       final message = _friendlyPlaybackError(
@@ -1163,7 +1172,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
       });
       if (_loading) {
         _runtimeRetries++;
-        await _initializePlayback();
+        await _initializePlayback(playWhenVisible: playWhenVisible);
       }
     } finally {
       _recovering = false;
@@ -1248,7 +1257,7 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
     await _initializePlayback();
   }
 
-  Future<void> _initializePlayback() async {
+  Future<void> _initializePlayback({bool playWhenVisible = true}) async {
     if (_initializing || _controller != null) return;
     _initializing = true;
     if (mounted) {
@@ -1326,10 +1335,15 @@ class _EpisodePlayerState extends State<_EpisodePlayer> {
             widget.speedLocked ? 2 : widget.playbackSpeedListenable.value,
           );
           if (!mounted) return;
-          if (_showVideo) {
+          if (_showVideo && playWhenVisible) {
             await _playAtSessionVolume(controller);
           } else {
             await controller.pause();
+            if (!playWhenVisible &&
+                mounted &&
+                identical(controller, _controller)) {
+              await controller.setVolume(_sessionVolume);
+            }
           }
           if (!mounted) return;
           if (controller.hasError) {
