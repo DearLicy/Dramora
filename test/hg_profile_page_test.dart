@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/app_metadata.dart';
@@ -9,6 +10,7 @@ import 'package:guomu/hg/auth/app_controllers.dart';
 import 'package:guomu/hg/models/hg_models.dart';
 import 'package:guomu/hg/pages/detail_page.dart';
 import 'package:guomu/hg/pages/edit_profile_sheet.dart';
+import 'package:guomu/hg/pages/home_page.dart';
 import 'package:guomu/hg/pages/profile_page.dart';
 import 'package:guomu/hg/pages/root_shell.dart';
 import 'package:guomu/hg/services/hg_announcement_service.dart';
@@ -642,6 +644,46 @@ void main() {
       expect(api.reads, previousReads);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('Tab stays in the visible root page and its navigation', (
+    tester,
+  ) async {
+    _favoriteViewport(tester);
+    await _mountHistoryShell(tester);
+    final search = find.text('搜索短剧、演员或题材', skipOffstage: false);
+    final searchFocus = Focus.of(tester.element(search));
+    expect(searchFocus.canRequestFocus, isTrue);
+    searchFocus.requestFocus();
+    await tester.pumpAndSettle();
+    expect(searchFocus.hasPrimaryFocus, isTrue);
+
+    await tester.tap(_collectionsProfile);
+    await tester.pumpAndSettle();
+    expect(searchFocus.canRequestFocus, isFalse);
+    expect(searchFocus.hasFocus, isFalse);
+    var reachedProfile = false;
+    for (var i = 0; i < 20; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final focused = FocusManager.instance.primaryFocus?.context;
+      expect(focused?.findAncestorWidgetOfExactType<HomePage>(), isNull);
+      if (focused?.findAncestorWidgetOfExactType<ProfilePage>() != null) {
+        reachedProfile = true;
+      }
+    }
+    expect(reachedProfile, isTrue);
+
+    await tester.tap(_collectionsHome);
+    await tester.pumpAndSettle();
+    expect(Focus.of(tester.element(search)), same(searchFocus));
+    expect(searchFocus.canRequestFocus, isTrue);
+    for (var i = 0; i < 20 && !searchFocus.hasPrimaryFocus; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+    }
+    expect(searchFocus.hasPrimaryFocus, isTrue);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('late collection writes and reads respect the visible choice', (

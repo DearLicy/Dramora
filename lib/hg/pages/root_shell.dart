@@ -394,12 +394,15 @@ class _RootShellState extends State<RootShell>
         (index) => _visited.contains(index)
             ? TickerMode(
                 enabled: index == _index,
-                child: ExcludeSemantics(
+                child: ExcludeFocus(
                   excluding: index != _index,
-                  child: switch (_pages[index]) {
-                    ProfilePage() => ProfilePage(active: index == _index),
-                    final page => page,
-                  },
+                  child: ExcludeSemantics(
+                    excluding: index != _index,
+                    child: switch (_pages[index]) {
+                      ProfilePage() => ProfilePage(active: index == _index),
+                      final page => page,
+                    },
+                  ),
                 ),
               )
             : const SizedBox.shrink(),
