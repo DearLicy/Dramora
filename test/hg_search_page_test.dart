@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/auth/app_controllers.dart';
@@ -732,6 +733,66 @@ void main() {
       expect(detail.feedIds, [11, 12, 13]);
       expect(detail.feedIndex, 1);
       expect(find.byType(HgLoading), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'keyboard search results show a foreground focus outline and open the selected result',
+    (tester) async {
+      final api = _SearchApi();
+      await _mount(
+        tester,
+        api,
+        viewport: const Size(920, 760),
+        platform: TargetPlatform.windows,
+      );
+      await _submit(tester, '键盘搜剧');
+      api.pending.single.complete(_page([41, 42]));
+      await tester.pumpAndSettle();
+
+      final cards = find.byType(HgVideoGridCard);
+      expect(cards, findsNWidgets(2));
+      final first = cards.at(0);
+      final second = cards.at(1);
+      final outline = find.byKey(const ValueKey('hg-grid-card-focus-outline'));
+      Finder inCard(Finder card) =>
+          find.descendant(of: card, matching: outline);
+      bool isFocused(Finder card, String title) {
+        final label = find.descendant(of: card, matching: find.text(title));
+        return Focus.maybeOf(tester.element(label))?.hasPrimaryFocus == true;
+      }
+
+      expect(outline, findsNothing);
+      for (var i = 0; i < 10 && !isFocused(first, '短剧41'); i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      }
+      expect(isFocused(first, '短剧41'), isTrue);
+      expect(
+        inCard(first),
+        findsOneWidget,
+        reason: 'The focused result needs an outline above its opaque cover.',
+      );
+      expect(inCard(second), findsNothing);
+      expect(tester.getRect(inCard(first)), tester.getRect(first));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(isFocused(second, '短剧42'), isTrue);
+      expect(inCard(first), findsNothing);
+      expect(inCard(second), findsOneWidget);
+      HgLocalHistory.resetQueueForTesting();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final detail = find.byType(DramaDetailPage);
+      expect(tester.widget<DramaDetailPage>(detail).videoId, 42);
+      Navigator.of(tester.element(detail)).pop();
+      await tester.pumpAndSettle();
+      expect(_shown(tester), [41, 42]);
+      expect(api.requests, [('键盘搜剧', 1)]);
       expect(tester.takeException(), isNull);
     },
   );
