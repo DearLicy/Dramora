@@ -658,24 +658,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(searchFocus.hasPrimaryFocus, isTrue);
 
-    await tester.tap(_collectionsProfile);
+    await tester.tap(find.byKey(const ValueKey('hg-nav-item-1')));
     await tester.pumpAndSettle();
     expect(searchFocus.canRequestFocus, isFalse);
     expect(searchFocus.hasFocus, isFalse);
-    var reachedProfile = false;
+    final theaterFilter = find.text('全部').hitTestable();
+    expect(theaterFilter, findsOneWidget);
+    final theaterFocus = Focus.of(tester.element(theaterFilter));
+    expect(theaterFocus.canRequestFocus, isTrue);
+    var reachedTheater = false;
     for (var i = 0; i < 20; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
       final focused = FocusManager.instance.primaryFocus?.context;
       expect(focused?.findAncestorWidgetOfExactType<HomePage>(), isNull);
-      if (focused?.findAncestorWidgetOfExactType<ProfilePage>() != null) {
-        reachedProfile = true;
+      if (theaterFocus.hasPrimaryFocus) {
+        reachedTheater = true;
       }
     }
-    expect(reachedProfile, isTrue);
+    expect(reachedTheater, isTrue);
 
     await tester.tap(_collectionsHome);
     await tester.pumpAndSettle();
+    expect(theaterFocus.canRequestFocus, isFalse);
     expect(Focus.of(tester.element(search)), same(searchFocus));
     expect(searchFocus.canRequestFocus, isTrue);
     for (var i = 0; i < 20 && !searchFocus.hasPrimaryFocus; i++) {
