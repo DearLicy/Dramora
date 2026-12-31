@@ -300,7 +300,7 @@ class AuthController extends ChangeNotifier with WidgetsBindingObserver {
     _user = null;
     _favoriteIds = {};
     _likedEpisodes = {};
-    _api.token = null;
+    _api.clearSession();
     await _prefs.remove(_tokenKey);
     await _prefs.remove(_sourceKey);
     await _prefs.remove(_userKey);

@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'hg_cookie_store.dart';
 import 'hg_persistent_cache.dart';
 import 'hg_source_pool.dart';
 
@@ -166,6 +167,10 @@ class HgLoginRequiredException extends HgApiException {
   final bool confirmed;
 }
 
+class _HgLoginCredentialsMissing extends HgApiException {
+  const _HgLoginCredentialsMissing() : super('当前线路未返回登录凭据，正在尝试其他线路');
+}
+
 class HgSourceProbeResult {
   const HgSourceProbeResult({
     required this.baseUrl,
@@ -196,6 +201,7 @@ class HgApi {
   }) : _persistentCache = preferences == null
            ? null
            : HgPersistentCache(preferences),
+       _cookieStore = HgCookieStore(preferences),
        _sourceRouter = sourceRouter,
        _fallbackBaseUrl = normalizeHgBaseUrl(
          baseUrl ?? sourceRouter?.baseUrl ?? HgRuntimeConfig.baseUrl,
@@ -213,6 +219,7 @@ class HgApi {
 
   final Dio _dio;
   final HgPersistentCache? _persistentCache;
+  final HgCookieStore _cookieStore;
   HgSourceRouter? _sourceRouter;
   String _fallbackBaseUrl;
   String? token;
@@ -221,7 +228,6 @@ class HgApi {
   void Function()? onAuthenticationExpired;
   Future<bool>? _sessionVerification;
   String? _lastVerifiedAuthenticatedSource;
-  String? _lastSuccessfulSource;
   final Map<String, _CacheEntry<Map<String, dynamic>>> _rawCache = {};
   final Map<String, Future<Map<String, dynamic>>> _rawRefreshing = {};
 
@@ -235,10 +241,26 @@ class HgApi {
       return;
     }
     try {
-      _lastVerifiedAuthenticatedSource = normalizeHgBaseUrl(source);
+      final normalized = normalizeHgBaseUrl(source);
+      _lastVerifiedAuthenticatedSource = normalized;
+      // Older installs persisted only the raw token. Seed the cookie jar with
+      // it so authenticated POST routes work after an in-place upgrade too.
+      final legacy = token?.trim() ?? '';
+      if (legacy.isNotEmpty && !_cookieStore.hasAuthCookie(normalized)) {
+        _cookieStore.setAuthToken(normalized, legacy);
+        unawaited(_cookieStore.persist());
+      }
     } on FormatException {
       _lastVerifiedAuthenticatedSource = null;
     }
+  }
+
+  /// Clears both the in-memory token and every persisted source cookie.
+  void clearSession() {
+    token = null;
+    _lastVerifiedAuthenticatedSource = null;
+    _cookieStore.clearAll();
+    unawaited(_cookieStore.persist());
   }
 
   void setSourceRouter(HgSourceRouter sourceRouter) {
@@ -430,45 +452,105 @@ class HgApi {
   Future<({String token, HgUser user})> login(
     String username,
     String password,
-  ) async {
-    final data = asMap(
-      await _request(
-        'POST',
-        '/api/account/loginByPassword',
-        body: {'username': username, 'password': password},
-      ),
-    );
-    final session = _sessionFromData(data);
-    _lastVerifiedAuthenticatedSource = _lastSuccessfulSource ?? baseUrl;
-    return session;
-  }
+  ) => _loginRequest('/api/account/loginByPassword', {
+    'username': username,
+    'password': password,
+  });
 
   Future<({String token, HgUser user})> register(
     String username,
     String password, {
     String email = '',
-  }) async {
+  }) {
     final body = <String, dynamic>{
       'username': username,
       'password': password,
       'confirm_password': password,
     };
     if (email.trim().isNotEmpty) body['email'] = email.trim();
-    final data = asMap(
-      await _request('POST', '/api/account/registerByPassword', body: body),
+    return _loginRequest('/api/account/registerByPassword', body);
+  }
+
+  Future<({String token, HgUser user})> _loginRequest(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final encodedBody = base64Encode(utf8.encode(jsonEncode(body)));
+    final envelope = <String, dynamic>{
+      'method': 'POST',
+      'path': path,
+      'body': encodedBody,
+      'content_type': 'application/json',
+    };
+    final sources = _candidateSources(
+      authenticated: false,
+      allowFallback: true,
     );
-    final session = _sessionFromData(data);
-    _lastVerifiedAuthenticatedSource = _lastSuccessfulSource ?? baseUrl;
-    return session;
+    Object? lastError;
+    for (final source in sources) {
+      final stopwatch = Stopwatch()..start();
+      try {
+        final raw = await _requestOnSource(
+          source,
+          envelope,
+          allowTransportRetry: false,
+        );
+        final session = _sessionFromData(asMap(raw), source);
+        await _cookieStore.persist();
+        await _sourceRouter?.recordSuccess(
+          source,
+          stopwatch.elapsed,
+          promote: false,
+        );
+        _lastVerifiedAuthenticatedSource = source;
+        return session;
+      } on _HgLoginCredentialsMissing catch (error) {
+        lastError = error;
+        // Some edges answer the login call but do not issue a session cookie.
+        // Continue to the next ranked source instead of pretending to be in.
+      } on DioException catch (error) {
+        lastError = error;
+        await _sourceRouter?.recordFailure(source);
+        // A login is still a write. Do not resend it to another edge after a
+        // transport failure; only continue when the edge answered successfully
+        // but failed to issue any session credential.
+        break;
+      } on HgApiException catch (error) {
+        lastError = error;
+        if (error.statusCode != null && error.statusCode! >= 500) {
+          await _sourceRouter?.recordFailure(source);
+          break;
+        }
+        rethrow;
+      }
+    }
+    if (lastError is _HgLoginCredentialsMissing) {
+      if (kIsWeb) {
+        throw const HgApiException('网页预览暂不支持账号登录，请使用客户端安装包');
+      }
+      throw const HgApiException('当前线路未返回登录凭据，请切换数据源后重试');
+    }
+    if (lastError is HgApiException) throw lastError;
+    if (lastError is DioException) {
+      throw HgApiException(_networkMessage(lastError));
+    }
+    throw const HgApiException('登录失败，请检查网络');
   }
 
   Future<void> logout() async {
-    if (token == null) return;
+    final source = _lastVerifiedAuthenticatedSource ?? baseUrl;
+    final hasSession =
+        (token?.isNotEmpty ?? false) || _cookieStore.hasAuthCookie(source);
+    if (!hasSession) return;
     try {
       await _request('POST', '/api/account/logout');
     } catch (_) {
       // 本地会话仍需清理，服务端退出失败不阻塞用户。
     }
+    _cookieStore.clearSource(source);
+    unawaited(_cookieStore.persist());
+    token = null;
+    _lastVerifiedAuthenticatedSource = null;
   }
 
   Future<HgUser> updateProfile({
@@ -1414,20 +1496,17 @@ class HgApi {
       'content_type': body == null ? '' : 'application/json',
     };
     final isReadOnly = method.toUpperCase() == 'GET';
-    final authenticated =
-        token != null && token!.isNotEmpty && !_isLoginOrRegistrationPath(path);
-    final ranked = (_sourceRouter?.rankedSources ?? [baseUrl])
-        .where((source) => source.isNotEmpty)
-        .toList();
-    // The token is issued by the source that accepted the login. Keep that
-    // source first for authenticated calls so a healthy-but-different edge
+    final hasSession =
+        (token?.trim().isNotEmpty ?? false) ||
+        _cookieStore.hasAuthCookie(_lastVerifiedAuthenticatedSource ?? baseUrl);
+    final authenticated = hasSession && !_isLoginOrRegistrationPath(path);
+    // The session cookie is issued by the source that accepted the login. Keep
+    // that source first for authenticated calls so a healthy-but-different edge
     // cannot invalidate a valid local session.
-    final preferred = authenticated ? _lastVerifiedAuthenticatedSource : null;
-    if (preferred != null) {
-      ranked.remove(preferred);
-      ranked.insert(0, preferred);
-    }
-    final sources = ranked.take(isReadOnly ? 4 : 1).toList(growable: false);
+    final sources = _candidateSources(
+      authenticated: authenticated,
+      allowFallback: isReadOnly,
+    );
     Object? lastError;
 
     for (final source in sources) {
@@ -1443,7 +1522,6 @@ class HgApi {
           stopwatch.elapsed,
           promote: isReadOnly,
         );
-        _lastSuccessfulSource = source;
         if (authenticated) {
           _lastVerifiedAuthenticatedSource = source;
         }
@@ -1500,6 +1578,12 @@ class HgApi {
     final normalized = normalizeHgBaseUrl(source);
     final method = asText(envelope['method'], fallback: 'GET').toUpperCase();
     final path = _authenticatedPath(asText(envelope['path']));
+    var cookieHeader = _cookieStore.headerFor(normalized);
+    if (cookieHeader.isEmpty &&
+        normalized == _lastVerifiedAuthenticatedSource &&
+        (token?.trim().isNotEmpty ?? false)) {
+      cookieHeader = '_USER_TOKEN_=${token!.trim()}';
+    }
     if (path.isEmpty) {
       throw const HgApiException('接口路径为空');
     }
@@ -1530,10 +1614,12 @@ class HgApi {
               'Accept': 'application/json',
               if (!kIsWeb) 'Referer': '$normalized/',
               if (!kIsWeb) 'User-Agent': kHgUserAgent,
+              if (cookieHeader.isNotEmpty) 'Cookie': cookieHeader,
               if (body != null) 'Content-Type': 'application/json',
             },
           ),
         );
+        _captureCookies(normalized, response);
         return _decodeResponse(response);
       } on DioException catch (error) {
         lastError = error;
@@ -1543,6 +1629,29 @@ class HgApi {
     }
     if (lastError is DioException) throw lastError;
     throw const HgApiException('请求失败，请检查网络');
+  }
+
+  void _captureCookies(String source, Response<dynamic> response) {
+    final values = response.headers['set-cookie'];
+    if (values == null || values.isEmpty) return;
+    if (_cookieStore.capture(source, values)) {
+      unawaited(_cookieStore.persist());
+    }
+  }
+
+  List<String> _candidateSources({
+    required bool authenticated,
+    required bool allowFallback,
+  }) {
+    final ranked = (_sourceRouter?.rankedSources ?? [baseUrl])
+        .where((source) => source.isNotEmpty)
+        .toList();
+    final preferred = authenticated ? _lastVerifiedAuthenticatedSource : null;
+    if (preferred != null) {
+      ranked.remove(preferred);
+      ranked.insert(0, preferred);
+    }
+    return ranked.take(allowFallback ? 4 : 1).toList(growable: false);
   }
 
   dynamic _decodeResponse(Response<dynamic> response) {
@@ -1689,12 +1798,35 @@ class HgApi {
     }
   }
 
-  ({String token, HgUser user}) _sessionFromData(Map<String, dynamic> data) {
-    final token = asText(data['token']);
-    if (token.isEmpty) {
-      throw const HgApiException('登录返回缺少 token');
+  ({String token, HgUser user}) _sessionFromData(
+    Map<String, dynamic> data,
+    String source,
+  ) {
+    final userRaw = data['user'];
+    var sessionToken = asText(data['token']).trim();
+    if (sessionToken.isEmpty) {
+      sessionToken = asText(data['access_token']).trim();
     }
-    return (token: token, user: HgUser.fromJson(asMap(data['user'])));
+    if (sessionToken.isEmpty && userRaw is Map) {
+      sessionToken = asText(userRaw['token']).trim();
+    }
+    if (sessionToken.isEmpty) {
+      sessionToken = _cookieStore.authTokenFor(source) ?? '';
+    }
+    if (sessionToken.isEmpty) {
+      if (kIsWeb) {
+        throw const HgApiException('网页预览暂不支持账号登录，请使用客户端安装包');
+      }
+      throw const _HgLoginCredentialsMissing();
+    }
+    // Persist the upstream HttpOnly session value as a source-scoped cookie.
+    // The query-token compatibility path remains available for older edges.
+    _cookieStore.setAuthToken(source, sessionToken);
+    unawaited(_cookieStore.persist());
+    final user = userRaw is Map
+        ? HgUser.fromJson(Map<String, dynamic>.from(userRaw))
+        : HgUser.fromJson(data);
+    return (token: sessionToken, user: user);
   }
 
   bool _isRetryable(DioException error) {

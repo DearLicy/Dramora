@@ -1,20 +1,41 @@
 abstract final class HgAppMetadata {
-  static const String version = '1.4.40';
-  static const String buildNumber = '46';
-  static const String versionLabel = 'v1.4.40 (46)';
-  static const String releaseTitle = '封面自动更新与吃瓜横屏修复';
+  static const String version = '1.4.41';
+  static const String buildNumber = '47';
+  static const String versionLabel = 'v1.4.41 (47)';
+  static const String releaseTitle = 'Cookie 登录修复与 iOS 14 兼容';
   static const List<String> releaseNotes = [
-    '修复首页、剧场和观看历史中部分封面不显示的问题，旧记录无需清理。',
-    '封面地址随数据源自动更新，当前线路不可用时会尝试备用线路。',
-    '吃瓜视频全屏后可转回竖屏、点击返回或退出全屏，回到文章后保留进度与倍速。',
+    '修复黄果登录接口改为 Cookie 后提示“登录返回缺少 token”的问题，登录态可持久保存并在重启后继续使用。',
+    '登录、注册与账号请求支持自动切换可用数据源；某条线路未签发会话时自动尝试下一条。',
+    'iOS 最低系统版本降至 iOS 14；灵动岛与锁屏实时活动仍在 iOS 16.1 及以上启用。',
+    '应用图标更新为橙色果实播放图标，并同步 Android 自适应图标、iOS 图标与 Web 图标。',
   ];
 
   static const List<HgReleaseRecord> releaseHistory = [
     HgReleaseRecord(
+      version: 'v1.4.41',
+      buildNumber: '47',
+      date: '2026-12-31',
+      title: releaseTitle,
+      features: [
+        '登录会话兼容黄果当前 HttpOnly Cookie 机制，响应不再返回 token 时也能正常登录。',
+        'iOS 最低支持版本调整为 iOS 14，非灵动岛设备也可安装使用。',
+        '应用图标更新为橙色果实播放图标，并补齐 Android 8+ 自适应图标资源。',
+      ],
+      improvements: [
+        '登录、注册会依次尝试健康线路，自动跳过未签发会话的线路。',
+        'Cookie 会话与旧版 token 同时兼容，升级后无需重新登录。',
+        'iOS 14/15 保留桌面小组件；iOS 16.1+ 继续支持灵动岛与实时活动。',
+      ],
+      fixes: [
+        '修复登录时提示“登录返回缺少 token”导致无法进入账号的问题。',
+        '修复登录成功后部分需要 Cookie 的写操作仍被服务端判定为未登录的问题。',
+      ],
+    ),
+    HgReleaseRecord(
       version: 'v1.4.40',
       buildNumber: '46',
       date: '2026-12-15',
-      title: releaseTitle,
+      title: '封面自动更新与吃瓜横屏修复',
       features: ['封面地址随数据源清单自动更新，设备会记住上次可用的线路。', '吃瓜视频横屏后将手机转回竖直方向，即可回到文章。'],
       improvements: [
         '封面线路超时后自动尝试备用线路，已有缓存和观看历史无需清理。',

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:guomu/hg/api/hg_api.dart';
 import 'package:guomu/hg/api/hg_source_pool.dart';
 
@@ -31,12 +32,13 @@ class _TestRouter implements HgSourceRouter {
 typedef _Reply = ({int statusCode, Map<String, dynamic> body});
 
 class _AuthServer {
-  _AuthServer(this.server, this.replies) {
+  _AuthServer(this.server, this.replies, {this.setCookies}) {
     server.listen(_handle);
   }
 
   final HttpServer server;
   final _Reply Function(String source, String apiPath, int call) replies;
+  final List<String> Function(String source, String apiPath)? setCookies;
   final Map<String, int> _calls = {};
 
   String get origin => 'http://127.0.0.1:${server.port}';
@@ -73,6 +75,10 @@ class _AuthServer {
     final reply = replies(source, apiPath, call);
     request.response.statusCode = reply.statusCode;
     request.response.headers.contentType = ContentType.json;
+    for (final cookie
+        in setCookies?.call(source, apiPath) ?? const <String>[]) {
+      request.response.headers.add('set-cookie', cookie);
+    }
     request.response.write(jsonEncode(reply.body));
     await request.response.close();
   }
@@ -283,6 +289,177 @@ void main() {
 
       expect(collects.items, isEmpty);
       expect(api.baseUrl, primary.origin);
+    },
+  );
+
+  test(
+    'login accepts an HttpOnly cookie session when the body has no token',
+    () async {
+      const cookieValue = 'cookie-session-value';
+      late _AuthServer endpoint;
+      endpoint = _AuthServer(
+        await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+        (source, path, call) {
+          if (path == '/api/account/loginByPassword') {
+            return (
+              statusCode: 200,
+              body: {
+                'status': 1,
+                'data': {
+                  'logged_in': true,
+                  'user': {
+                    'id': 338861,
+                    'username': 'DearLicy',
+                    'nickname': 'DearLicy',
+                  },
+                },
+              },
+            );
+          }
+          if (path.startsWith('/api/posts/42/comments')) {
+            return (statusCode: 200, body: {'status': 1, 'data': true});
+          }
+          return (statusCode: 404, body: {'status': 0});
+        },
+        setCookies: (source, path) {
+          if (path == '/api/account/loginByPassword') {
+            return const [
+              '_USER_TOKEN_=$cookieValue; Path=/; HttpOnly; SameSite=Lax',
+              '_LOGIN_=1; Path=/; Max-Age=604800',
+            ];
+          }
+          return const [];
+        },
+      );
+      addTearDown(endpoint.close);
+      final api = HgApi(
+        dio: Dio(),
+        sourceRouter: _TestRouter([endpoint.origin]),
+      );
+
+      final session = await api.login('DearLicy', 'password');
+      await api.sendPostComment(42, 'hello');
+
+      expect(session.token, cookieValue);
+      expect(session.user.id, 338861);
+      expect(api.authenticatedSource, endpoint.origin);
+    },
+  );
+
+  test(
+    'login falls back when an edge answers without issuing a session cookie',
+    () async {
+      late _AuthServer primary;
+      primary = _AuthServer(
+        await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+        (source, path, call) {
+          if (path == '/api/account/loginByPassword') {
+            return (
+              statusCode: 200,
+              body: {
+                'status': 1,
+                'data': {
+                  'logged_in': true,
+                  'user': {'id': 338861, 'username': 'DearLicy'},
+                },
+              },
+            );
+          }
+          return (statusCode: 404, body: {'status': 0});
+        },
+      );
+      late _AuthServer backup;
+      backup = _AuthServer(
+        await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+        (source, path, call) {
+          if (path == '/api/account/loginByPassword') {
+            return (
+              statusCode: 200,
+              body: {
+                'status': 1,
+                'data': {
+                  'logged_in': true,
+                  'user': {'id': 338861, 'username': 'DearLicy'},
+                },
+              },
+            );
+          }
+          return (statusCode: 404, body: {'status': 0});
+        },
+        setCookies: (source, path) => path == '/api/account/loginByPassword'
+            ? const ['_USER_TOKEN_=backup-session; Path=/; HttpOnly']
+            : const [],
+      );
+      addTearDown(primary.close);
+      addTearDown(backup.close);
+      final api = HgApi(
+        dio: Dio(),
+        sourceRouter: _TestRouter([primary.origin, backup.origin]),
+      );
+
+      final session = await api.login('DearLicy', 'password');
+
+      expect(session.token, 'backup-session');
+      expect(api.authenticatedSource, backup.origin);
+    },
+  );
+
+  test(
+    'cookie session survives a client restart and clears on logout',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      late _AuthServer endpoint;
+      endpoint = _AuthServer(
+        await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+        (source, path, call) {
+          if (path == '/api/account/loginByPassword') {
+            return (
+              statusCode: 200,
+              body: {
+                'status': 1,
+                'data': {
+                  'logged_in': true,
+                  'user': {'id': 338861, 'username': 'DearLicy'},
+                },
+              },
+            );
+          }
+          if (path == '/api/account/logout') {
+            return (statusCode: 200, body: {'status': 1, 'data': true});
+          }
+          return (statusCode: 404, body: {'status': 0});
+        },
+        setCookies: (source, path) => path == '/api/account/loginByPassword'
+            ? const [
+                '_USER_TOKEN_=persisted-session; Path=/; HttpOnly; Max-Age=3600',
+              ]
+            : const [],
+      );
+      addTearDown(endpoint.close);
+      final first = HgApi(
+        dio: Dio(),
+        preferences: prefs,
+        sourceRouter: _TestRouter([endpoint.origin]),
+      );
+      final session = await first.login('DearLicy', 'password');
+      expect(session.token, 'persisted-session');
+
+      final second = HgApi(
+        dio: Dio(),
+        preferences: prefs,
+        sourceRouter: _TestRouter([endpoint.origin]),
+      )..token = session.token;
+      second.bindAuthenticatedSource(endpoint.origin);
+      await second.logout();
+
+      final third = HgApi(
+        dio: Dio(),
+        preferences: prefs,
+        sourceRouter: _TestRouter([endpoint.origin]),
+      );
+      expect(third.authenticatedSource, isNull);
+      expect(third.token, isNull);
     },
   );
 

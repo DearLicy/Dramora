@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/guomu.svg" width="112" height="112" alt="果幕 Logo" />
+  <img src="assets/brand/guomu-icon.png" width="112" height="112" alt="果幕 Logo" />
 </p>
 
 <h1 align="center">果幕 · Dramora</h1>
@@ -12,7 +12,7 @@
   <a href="https://github.com/DearLicy/dramora/actions/workflows/build.yaml"><img alt="Build" src="https://github.com/DearLicy/dramora/actions/workflows/build.yaml/badge.svg" /></a>
   <a href="https://github.com/DearLicy/dramora/releases"><img alt="Release" src="https://img.shields.io/github/v/release/DearLicy/dramora?display_name=tag" /></a>
   <img alt="Flutter" src="https://img.shields.io/badge/Flutter-3.35.1-02569B?logo=flutter" />
-  <img alt="iOS" src="https://img.shields.io/badge/iOS-15%2B-111111?logo=apple" />
+  <img alt="iOS" src="https://img.shields.io/badge/iOS-14%2B-111111?logo=apple" />
   <img alt="Android" src="https://img.shields.io/badge/Android-24%2B-3DDC84?logo=android&logoColor=white" />
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/DearLicy/dramora" /></a>
 </p>
@@ -103,7 +103,7 @@
 - Tab 页面预加载与微光骨架动画
 - 多数据源管理、自动发现、测速排序与故障回退
 - GitHub Actions 每 4 小时检查黄果入口和封面 CDN。至少两个入口给出相同域名，且能成功解码两张不同的封面后，才会更新清单中的 `image_origins`。验证失败时沿用上次配置。
-- 果幕自 v1.4.40 起会随数据源同步封面地址。旧的观看记录和追剧卡片也会使用新线路，已下载的封面优先从本机读取。
+- 果幕会随数据源同步封面地址。旧的观看记录和追剧卡片也会使用新线路，已下载的封面优先从本机读取。
 - 版本化内容缓存、启动预热和切换数据源无白屏
 - Web、Android、iOS 多端构建
 
@@ -167,7 +167,7 @@ POST /api/videos/{id}/episodes/{ep}/playback
 
 - Flutter `3.35.1` stable
 - Dart `3.9.x`
-- iOS `15+`
+- iOS `14+`（灵动岛与锁屏实时活动需要 iOS 16.1+）
 - Android `24+`
 
 ```bash

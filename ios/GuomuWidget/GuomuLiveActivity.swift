@@ -2,6 +2,7 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
+@available(iOSApplicationExtension 16.1, *)
 struct GuomuActivityAttributes: ActivityAttributes {
     public struct ContentState: Codable, Hashable {
         var kind: String
@@ -19,6 +20,7 @@ struct GuomuActivityAttributes: ActivityAttributes {
     var activityKey: String
 }
 
+@available(iOSApplicationExtension 16.1, *)
 private struct ActivityData {
     let state: GuomuActivityAttributes.ContentState
 
@@ -65,7 +67,7 @@ private struct CoverView: View {
                     )
                     Image(systemName: "play.fill")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundColor(.white)
                 }
             }
         }
@@ -77,10 +79,65 @@ private struct CoverView: View {
     }
 }
 
+struct GuomuHomeWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "GuomuHomeWidget", provider: GuomuHomeProvider()) { _ in
+            ZStack {
+                LinearGradient(
+                    colors: [Color(red: 0.11, green: 0.07, blue: 0.08), Color(red: 0.04, green: 0.03, blue: 0.04)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                VStack(spacing: 8) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 58, height: 58)
+                        .background(
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color(red: 1.0, green: 0.55, blue: 0.36), Color(red: 0.91, green: 0.20, blue: 0.10)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                        )
+                    Text("果幕")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.white.opacity(0.92))
+                }
+                .padding(12)
+            }
+            .widgetURL(URL(string: "guomu://"))
+        }
+        .configurationDisplayName("果幕")
+        .description("快速打开果幕，继续观看短剧。")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct GuomuHomeProvider: TimelineProvider {
+    func placeholder(in context: Context) -> Date {
+        Date()
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (Date) -> Void) {
+        completion(Date())
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<Date>) -> Void) {
+        completion(Timeline(entries: [Date()], policy: .never))
+    }
+}
+
 @main
 struct GuomuWidgetBundle: WidgetBundle {
     var body: some Widget {
-        GuomuLiveActivityWidget()
+        GuomuHomeWidget()
+        if #available(iOSApplicationExtension 16.1, *) {
+            GuomuLiveActivityWidget()
+        }
     }
 }
 

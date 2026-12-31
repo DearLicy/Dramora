@@ -218,6 +218,8 @@ jobs:
           cache: true
       - name: Build unsigned IPA
         run: bash tool/build_ipa_unsigned.sh
+      - name: Verify IPA structure and iOS 14 minimum version
+        run: bash tool/verify_ipa_structure.sh build/ios/ipa/*.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: dramora-ios

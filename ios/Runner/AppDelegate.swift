@@ -6,6 +6,7 @@ import MediaPlayer
 import ActivityKit
 import workmanager_apple
 
+@available(iOS 16.1, *)
 struct GuomuActivityAttributes: ActivityAttributes {
   struct ContentState: Codable, Hashable {
     var kind: String
