@@ -49,6 +49,7 @@ private struct ActivityData {
     var actionTitle: String { isDownload ? "查看缓存" : "继续播放" }
 }
 
+@available(iOSApplicationExtension 16.1, *)
 private struct CoverView: View {
     let image: UIImage?
 
@@ -117,17 +118,23 @@ struct GuomuHomeWidget: Widget {
     }
 }
 
+struct GuomuWidgetEntry: TimelineEntry {
+    let date: Date
+}
+
 struct GuomuHomeProvider: TimelineProvider {
-    func placeholder(in context: Context) -> Date {
-        Date()
+    typealias Entry = GuomuWidgetEntry
+
+    func placeholder(in context: Context) -> GuomuWidgetEntry {
+        GuomuWidgetEntry(date: Date())
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (Date) -> Void) {
-        completion(Date())
+    func getSnapshot(in context: Context, completion: @escaping (GuomuWidgetEntry) -> Void) {
+        completion(GuomuWidgetEntry(date: Date()))
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<Date>) -> Void) {
-        completion(Timeline(entries: [Date()], policy: .never))
+    func getTimeline(in context: Context, completion: @escaping (Timeline<GuomuWidgetEntry>) -> Void) {
+        completion(Timeline(entries: [GuomuWidgetEntry(date: Date())], policy: .never))
     }
 }
 
